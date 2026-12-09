@@ -1,16 +1,20 @@
 import {
   computeBasketballModel,
+  computeFootballHalves,
   computeFootballPoisson,
   computePlayerProp,
   estimateFootballLambdas,
   evaluateBetBuilder,
+  evaluateFootballCorrelatedSlip,
   evaluateMarketGroup,
   type BetBuilderLeg,
+  type FootballLegKey,
   type MarketEvaluation,
   type NbaPropMarket,
   type PlayerPropResult,
 } from './math.js';
 import type {
+  GlobalFootballTeamResult,
   LeagueLiveResponse,
   LiveMatch,
   LiveTeamStats,
@@ -21,9 +25,14 @@ import type {
 
 type ActiveTab = SportKey | 'nba-props';
 type FootballMode = 'avg' | 'xg';
+type FootballMarketTab = 'ft' | '1h' | '2h' | 'htft';
 
 let activeTab: ActiveTab = 'football';
 let footballMode: FootballMode = 'avg';
+let footballMarketTab: FootballMarketTab = 'ft';
+let lastFootballLambdas: { lambdaHome: number; lambdaAway: number } = { lambdaHome: 1.9, lambdaAway: 0.9 };
+let footballSlipLegs: Array<{ key: FootballLegKey; label: string }> = [];
+let globalSearchTimer: number | null = null;
 
 const liveState: Record<SportKey, { data: LeagueLiveResponse | null; selectedMatchId: string | null }> = {
   football: { data: null, selectedMatchId: null },
@@ -239,7 +248,14 @@ function renderMatchStrip(sport: SportKey, matches: LiveMatch[]): void {
       btn.classList.add('active');
     }
 
-    const scorePart = m.state === 'pre' ? m.shortName : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
+    const scorePart =
+      sport === 'football'
+        ? m.state === 'pre'
+          ? `${m.homeTeamName} vs ${m.awayTeamName}`
+          : `${m.homeTeamName} ${m.homeScore} – ${m.awayScore} ${m.awayTeamName}`
+        : m.state === 'pre'
+          ? `${m.awayTeamName} @ ${m.homeTeamName}`
+          : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
     const stateClass = m.state === 'in' ? 'match-state live' : 'match-state';
     const stateLabel = m.state === 'in' ? `LIVE • ${m.statusText}` : m.statusText;
 
@@ -409,7 +425,299 @@ function updateFootball(): void {
     scorelinesEl.appendChild(div);
   }
 
+  lastFootballLambdas = { lambdaHome: model.lambdaHome, lambdaAway: model.lambdaAway };
+  renderFootballMarketBoard(model.lambdaHome, model.lambdaAway);
+  updateFootballSlip();
+
   renderRows(getEl('fb-table-body'), [...main1x2.rows, ...overUnder.rows, ...btts.rows]);
+}
+
+function toggleFootballSlipLeg(key: FootballLegKey, label: string): void {
+  const exists = footballSlipLegs.some((l) => l.key === key);
+  if (exists) {
+    footballSlipLegs = footballSlipLegs.filter((l) => l.key !== key);
+  } else {
+    footballSlipLegs.push({ key, label });
+  }
+  renderFootballMarketBoard(lastFootballLambdas.lambdaHome, lastFootballLambdas.lambdaAway);
+  updateFootballSlip();
+}
+
+function renderFootballMarketBoard(lambdaHome: number, lambdaAway: number): void {
+  const boardEl = getEl('fb-market-board');
+  const halfScoresWrap = getEl('fb-half-scorelines-wrap');
+  const halfScoresTitle = getEl('fb-half-scorelines-title');
+  const halfScoresEl = getEl('fb-half-scorelines');
+
+  const ft = computeFootballPoisson(lambdaHome, lambdaAway);
+  const halves = computeFootballHalves(lambdaHome, lambdaAway);
+
+  const selectedKeys = new Set(footballSlipLegs.map((l) => l.key));
+  boardEl.innerHTML = '';
+
+  const addGroup = (
+    title: string,
+    cols: 2 | 3,
+    items: Array<{ key: FootballLegKey; label: string; prob: number }>,
+  ): void => {
+    const group = document.createElement('div');
+    const heading = document.createElement('div');
+    heading.className = 'mkt-group-title';
+    heading.textContent = title;
+    group.appendChild(heading);
+
+    const grid = document.createElement('div');
+    grid.className = cols === 2 ? 'mkt-btn-grid two-col' : 'mkt-btn-grid';
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = selectedKeys.has(item.key) ? 'mkt-btn selected' : 'mkt-btn';
+      const fairOdds = item.prob > 0.001 ? (1 / item.prob).toFixed(2) : '—';
+      btn.innerHTML = `
+        <span>${item.label}</span>
+        <span class="mkt-btn-odds">
+          <strong>${fairOdds}</strong>
+          <small>${fmtPct(item.prob)}</small>
+        </span>
+      `;
+      btn.addEventListener('click', () => toggleFootballSlipLeg(item.key, item.label));
+      grid.appendChild(btn);
+    }
+    group.appendChild(grid);
+    boardEl.appendChild(group);
+  };
+
+  if (footballMarketTab === 'ft') {
+    halfScoresWrap.classList.add('hidden');
+    addGroup('1X2 Full Time', 3, [
+      { key: 'ft_1', label: 'Home Win (1)', prob: ft.homeWin },
+      { key: 'ft_x', label: 'Draw (X)', prob: ft.draw },
+      { key: 'ft_2', label: 'Away Win (2)', prob: ft.awayWin },
+    ]);
+    addGroup('Double Chance', 3, [
+      { key: 'dc_1x', label: '1X (Home/Draw)', prob: halves.doubleChance.homeOrDraw },
+      { key: 'dc_12', label: '12 (No Draw)', prob: halves.doubleChance.homeOrAway },
+      { key: 'dc_x2', label: 'X2 (Draw/Away)', prob: halves.doubleChance.drawOrAway },
+    ]);
+    const o15 = evaluateFootballCorrelatedSlip({
+      lambdaHome,
+      lambdaAway,
+      legKeys: ['ft_o15'],
+      offeredOdds: null,
+      bankroll: 0,
+      kellyMultiplier: 0.25,
+    }).correlatedProb;
+    const o35 = evaluateFootballCorrelatedSlip({
+      lambdaHome,
+      lambdaAway,
+      legKeys: ['ft_o35'],
+      offeredOdds: null,
+      bankroll: 0,
+      kellyMultiplier: 0.25,
+    }).correlatedProb;
+    addGroup('Total Goals & BTTS', 2, [
+      { key: 'ft_o15', label: 'Over 1.5 Goals', prob: o15 },
+      { key: 'ft_u15', label: 'Under 1.5 Goals', prob: 1 - o15 },
+      { key: 'ft_o25', label: 'Over 2.5 Goals', prob: ft.over25 },
+      { key: 'ft_u25', label: 'Under 2.5 Goals', prob: ft.under25 },
+      { key: 'ft_o35', label: 'Over 3.5 Goals', prob: o35 },
+      { key: 'ft_u35', label: 'Under 3.5 Goals', prob: 1 - o35 },
+      { key: 'ft_btts_yes', label: 'BTTS Yes', prob: ft.bttsYes },
+      { key: 'ft_btts_no', label: 'BTTS No', prob: ft.bttsNo },
+    ]);
+  } else if (footballMarketTab === '1h') {
+    const h1 = halves.firstHalf;
+    addGroup(`1st Half 1X2 (xG: ${h1.lambdaHome.toFixed(2)} – ${h1.lambdaAway.toFixed(2)})`, 3, [
+      { key: 'h1_1', label: '1H Home (1)', prob: h1.homeWin },
+      { key: 'h1_x', label: '1H Draw (X)', prob: h1.draw },
+      { key: 'h1_2', label: '1H Away (2)', prob: h1.awayWin },
+    ]);
+    addGroup('1st Half Total Goals & BTTS', 2, [
+      { key: 'h1_o05', label: '1H Over 0.5', prob: h1.over05 },
+      { key: 'h1_u05', label: '1H Under 0.5', prob: h1.under05 },
+      { key: 'h1_o15', label: '1H Over 1.5', prob: h1.over15 },
+      { key: 'h1_u15', label: '1H Under 1.5', prob: h1.under15 },
+      { key: 'h1_btts_yes', label: '1H BTTS Yes', prob: h1.bttsYes },
+      { key: 'h1_btts_no', label: '1H BTTS No', prob: h1.bttsNo },
+    ]);
+    halfScoresTitle.textContent = 'Most Likely 1st Half Scorelines';
+    halfScoresEl.innerHTML = h1.topScorelines
+      .map((s) => `<div class="scoreline-pill"><strong>${s.homeGoals} – ${s.awayGoals}</strong><span>${fmtPct(s.probability)}</span></div>`)
+      .join('');
+    halfScoresWrap.classList.remove('hidden');
+  } else if (footballMarketTab === '2h') {
+    const h2 = halves.secondHalf;
+    addGroup(`2nd Half 1X2 (xG: ${h2.lambdaHome.toFixed(2)} – ${h2.lambdaAway.toFixed(2)})`, 3, [
+      { key: 'h2_1', label: '2H Home (1)', prob: h2.homeWin },
+      { key: 'h2_x', label: '2H Draw (X)', prob: h2.draw },
+      { key: 'h2_2', label: '2H Away (2)', prob: h2.awayWin },
+    ]);
+    addGroup('2nd Half Total Goals & BTTS', 2, [
+      { key: 'h2_o05', label: '2H Over 0.5', prob: h2.over05 },
+      { key: 'h2_u05', label: '2H Under 0.5', prob: h2.under05 },
+      { key: 'h2_o15', label: '2H Over 1.5', prob: h2.over15 },
+      { key: 'h2_u15', label: '2H Under 1.5', prob: h2.under15 },
+      { key: 'h2_btts_yes', label: '2H BTTS Yes', prob: h2.bttsYes },
+      { key: 'h2_btts_no', label: '2H BTTS No', prob: h2.bttsNo },
+    ]);
+    halfScoresTitle.textContent = 'Most Likely 2nd Half Scorelines';
+    halfScoresEl.innerHTML = h2.topScorelines
+      .map((s) => `<div class="scoreline-pill"><strong>${s.homeGoals} – ${s.awayGoals}</strong><span>${fmtPct(s.probability)}</span></div>`)
+      .join('');
+    halfScoresWrap.classList.remove('hidden');
+  } else {
+    halfScoresWrap.classList.add('hidden');
+    addGroup('Half-Time / Full-Time (Exact Correlated)', 3, [
+      { key: 'htft_11', label: 'HT/FT 1/1', prob: halves.htft['1/1'] },
+      { key: 'htft_x1', label: 'HT/FT X/1', prob: halves.htft['X/1'] },
+      { key: 'htft_xx', label: 'HT/FT X/X', prob: halves.htft['X/X'] },
+      { key: 'htft_x2', label: 'HT/FT X/2', prob: halves.htft['X/2'] },
+      { key: 'htft_22', label: 'HT/FT 2/2', prob: halves.htft['2/2'] },
+    ]);
+  }
+}
+
+function updateFootballSlip(): void {
+  const listEl = getEl('fb-slip-legs');
+  listEl.innerHTML = '';
+
+  if (footballSlipLegs.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'match-empty';
+    empty.textContent = 'Click any market above (Full Time, 1st Half, 2nd Half, or HT/FT) to build a correlated 1xBet slip.';
+    listEl.appendChild(empty);
+    getEl('fb-slip-prob').textContent = '—';
+    getEl('fb-slip-fair').textContent = '—';
+    getEl('fb-slip-ev-stake').textContent = '—';
+    getEl('fb-slip-corr-badge').textContent = 'Add 2+ legs to measure correlation';
+    return;
+  }
+
+  for (const leg of footballSlipLegs) {
+    const row = document.createElement('div');
+    row.className = 'builder-leg';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = leg.label;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'builder-remove';
+    removeBtn.textContent = 'Remove';
+    removeBtn.addEventListener('click', () => toggleFootballSlipLeg(leg.key, leg.label));
+
+    row.appendChild(labelSpan);
+    row.appendChild(removeBtn);
+    listEl.appendChild(row);
+  }
+
+  const { bankroll, kellyMultiplier } = getBankrollSettings();
+  const res = evaluateFootballCorrelatedSlip({
+    lambdaHome: lastFootballLambdas.lambdaHome,
+    lambdaAway: lastFootballLambdas.lambdaAway,
+    legKeys: footballSlipLegs.map((l) => l.key),
+    offeredOdds: readNum('fb-slip-odds'),
+    bankroll,
+    kellyMultiplier,
+  });
+
+  getEl('fb-slip-prob').textContent = `${fmtPct(res.correlatedProb)} (${res.legCount} ${res.legCount === 1 ? 'leg' : 'legs'})`;
+  getEl('fb-slip-fair').textContent = fmtOdds(res.fairCombinedOdds);
+
+  const corrEl = getEl('fb-slip-corr-badge');
+  if (res.legCount >= 2) {
+    const liftSign = res.correlationLift > 0 ? '+' : '';
+    corrEl.textContent = `Joint ${fmtPct(res.correlatedProb)} vs Indep ${fmtPct(res.independentProb)} (${liftSign}${(res.correlationLift * 100).toFixed(1)}%)`;
+  } else {
+    corrEl.textContent = 'Add another leg to see same-game correlation';
+  }
+
+  const evStakeEl = getEl('fb-slip-ev-stake');
+  evStakeEl.textContent = `${fmtSignedPct(res.ev)} / ${fmtStake(res.suggestedStake)}`;
+  evStakeEl.classList.toggle('pos', res.ev !== null && res.ev > 0);
+  evStakeEl.classList.toggle('neg', res.ev !== null && res.ev < 0);
+}
+
+function switchFootballMarketTab(tab: FootballMarketTab): void {
+  footballMarketTab = tab;
+  const map: Array<{ key: FootballMarketTab; id: string }> = [
+    { key: 'ft', id: 'fb-mkt-ft' },
+    { key: '1h', id: 'fb-mkt-1h' },
+    { key: '2h', id: 'fb-mkt-2h' },
+    { key: 'htft', id: 'fb-mkt-htft' },
+  ];
+  for (const m of map) {
+    const active = m.key === tab;
+    getEl(m.id).classList.toggle('active', active);
+    getEl(m.id).setAttribute('aria-selected', String(active));
+  }
+  renderFootballMarketBoard(lastFootballLambdas.lambdaHome, lastFootballLambdas.lambdaAway);
+}
+
+async function runGlobalFootballSearch(query: string): Promise<void> {
+  const wrap = getEl('fb-global-search-results');
+  const trimmed = query.trim();
+  if (trimmed.length < 2) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = '<span class="match-empty">Searching all 28 football leagues...</span>';
+
+  try {
+    const res = await fetch(`/api/football/search?q=${encodeURIComponent(trimmed)}`);
+    const payload = (await res.json()) as { teams?: GlobalFootballTeamResult[]; error?: string };
+    if (!res.ok || !payload.teams) throw new Error(payload.error || 'Search failed');
+
+    wrap.innerHTML = '';
+    if (payload.teams.length === 0) {
+      wrap.innerHTML = '<span class="match-empty">No matching teams found across the 28 leagues.</span>';
+      return;
+    }
+
+    for (const t of payload.teams) {
+      const row = document.createElement('div');
+      row.className = 'global-team-row';
+
+      const info = document.createElement('div');
+      info.innerHTML = `<strong>${t.name}</strong><span class="global-team-meta">${t.leagueName} • ${t.record} • ${t.avgScored} GF / ${t.avgAllowed} GA</span>`;
+
+      const actions = document.createElement('div');
+      actions.className = 'global-team-actions';
+
+      const homeBtn = document.createElement('button');
+      homeBtn.type = 'button';
+      homeBtn.className = 'btn secondary small';
+      homeBtn.textContent = 'Set Home';
+      homeBtn.addEventListener('click', () => {
+        getInput('fb-home-scored').value = t.avgScored.toFixed(2);
+        getInput('fb-home-conceded').value = t.avgAllowed.toFixed(2);
+        getInput('fb-league-avg').value = t.leagueAvgScored.toFixed(2);
+        getEl('fb-live-status').textContent = `Home: ${t.name} (${t.leagueName})`;
+        updateFootball();
+      });
+
+      const awayBtn = document.createElement('button');
+      awayBtn.type = 'button';
+      awayBtn.className = 'btn ghost small';
+      awayBtn.textContent = 'Set Away';
+      awayBtn.addEventListener('click', () => {
+        getInput('fb-away-scored').value = t.avgScored.toFixed(2);
+        getInput('fb-away-conceded').value = t.avgAllowed.toFixed(2);
+        getEl('fb-live-status').textContent = `Away: ${t.name} (${t.leagueName})`;
+        updateFootball();
+      });
+
+      actions.appendChild(homeBtn);
+      actions.appendChild(awayBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      wrap.appendChild(row);
+    }
+  } catch (err) {
+    wrap.innerHTML = `<span class="match-empty">Global search unavailable (${err instanceof Error ? err.message : 'error'}).</span>`;
+  }
 }
 
 function updateBasketball(): void {
@@ -726,7 +1034,10 @@ function renderPropMatchStrip(): void {
       btn.classList.add('active');
     }
 
-    const scorePart = m.state === 'pre' ? m.shortName : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
+    const scorePart =
+      m.state === 'pre'
+        ? `${m.awayTeamName} @ ${m.homeTeamName}`
+        : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
     const stateClass = m.state === 'in' ? 'match-state live' : 'match-state';
     const stateLabel = m.state === 'in' ? `LIVE • ${m.statusText}` : m.statusText;
 
@@ -1122,8 +1433,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
   getSelect('fb-league').addEventListener('change', () => void loadLiveLeague('football'));
   getSelect('bb-league').addEventListener('change', () => void loadLiveLeague('basketball'));
-  getInput('fb-team-filter').addEventListener('input', () => applyTeamFilter('football'));
+  getInput('fb-team-filter').addEventListener('input', () => {
+    applyTeamFilter('football');
+    if (globalSearchTimer !== null) window.clearTimeout(globalSearchTimer);
+    globalSearchTimer = window.setTimeout(() => {
+      void runGlobalFootballSearch(getInput('fb-team-filter').value);
+    }, 250);
+  });
   getInput('bb-team-filter').addEventListener('input', () => applyTeamFilter('basketball'));
+  getEl('fb-mkt-ft').addEventListener('click', () => switchFootballMarketTab('ft'));
+  getEl('fb-mkt-1h').addEventListener('click', () => switchFootballMarketTab('1h'));
+  getEl('fb-mkt-2h').addEventListener('click', () => switchFootballMarketTab('2h'));
+  getEl('fb-mkt-htft').addEventListener('click', () => switchFootballMarketTab('htft'));
+  getEl('btn-clear-fb-slip').addEventListener('click', () => {
+    footballSlipLegs = [];
+    getInput('fb-slip-odds').value = '';
+    renderFootballMarketBoard(lastFootballLambdas.lambdaHome, lastFootballLambdas.lambdaAway);
+    updateFootballSlip();
+  });
+  getInput('fb-slip-odds').addEventListener('input', updateFootballSlip);
   getEl('fb-refresh-live').addEventListener('click', () => void loadLiveLeague('football', true));
   getEl('bb-refresh-live').addEventListener('click', () => void loadLiveLeague('basketball', true));
 

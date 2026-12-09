@@ -127,8 +127,8 @@
               </select>
             </label>
             <label class="field">
-              <span>Search Team</span>
-              <input id="fb-team-filter" type="search" placeholder="Filter teams..." />
+              <span>Search All Teams (28 Leagues)</span>
+              <input id="fb-team-filter" type="search" placeholder="Search any team globally..." />
             </label>
             <label class="field">
               <span>Home Team</span>
@@ -143,6 +143,7 @@
               </select>
             </label>
           </div>
+          <div id="fb-global-search-results" class="global-search-results hidden"></div>
           <div id="fb-live-matches-wrap" class="live-matches-wrap">
             <span class="section-label inline-label">Live &amp; Today's Matches (click to load):</span>
             <div id="fb-live-matches" class="match-strip"></div>
@@ -252,8 +253,59 @@
                 </div>
               </div>
 
-              <h3 class="section-label">Most Likely Scorelines</h3>
+              <h3 class="section-label">Most Likely Full-Time Scorelines</h3>
               <div id="fb-scorelines" class="scoreline-grid"></div>
+            </div>
+
+            <!-- 1XBET-STYLE MARKET BOARD (FT / 1H / 2H / HT-FT) -->
+            <div class="card">
+              <div class="card-header">
+                <h2>1xBet-Style Markets (Click to Add to Correlated Slip)</h2>
+                <div class="mode-toggle" role="tablist" aria-label="Football market period">
+                  <button id="fb-mkt-ft" class="chip active" type="button" aria-selected="true">Full Time</button>
+                  <button id="fb-mkt-1h" class="chip" type="button" aria-selected="false">1st Half</button>
+                  <button id="fb-mkt-2h" class="chip" type="button" aria-selected="false">2nd Half</button>
+                  <button id="fb-mkt-htft" class="chip" type="button" aria-selected="false">HT / FT</button>
+                </div>
+              </div>
+              <div id="fb-market-board" class="market-board"></div>
+              <div id="fb-half-scorelines-wrap" class="hidden" style="margin-top: 0.85rem;">
+                <h3 id="fb-half-scorelines-title" class="section-label" style="margin-top: 0;">1st Half Likely Scorelines</h3>
+                <div id="fb-half-scorelines" class="scoreline-grid four-col"></div>
+              </div>
+            </div>
+
+            <!-- CORRELATED FOOTBALL BET SLIP -->
+            <div class="card">
+              <div class="card-header">
+                <h2>1xBet Correlated Bet Slip (Football)</h2>
+                <button id="btn-clear-fb-slip" class="btn ghost small" type="button">Clear Slip</button>
+              </div>
+              <div id="fb-slip-legs" class="builder-legs-list"></div>
+              <div class="form-grid" style="margin-top: 0.8rem;">
+                <label class="field">
+                  <span>1xBet Combined / Bet Builder Odds</span>
+                  <input id="fb-slip-odds" type="number" min="1.01" step="0.01" placeholder="e.g. 3.20" />
+                </label>
+                <div class="field">
+                  <span>Correlation Effect</span>
+                  <div id="fb-slip-corr-badge" class="corr-info">Add 2+ legs to measure correlation</div>
+                </div>
+              </div>
+              <div class="kpi-grid" style="margin-top: 0.8rem;">
+                <div class="kpi">
+                  <span class="kpi-label">Exact Correlated %</span>
+                  <strong id="fb-slip-prob" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Fair Correlated Odds</span>
+                  <strong id="fb-slip-fair" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">EV % / Suggested Stake</span>
+                  <strong id="fb-slip-ev-stake" class="kpi-value">—</strong>
+                </div>
+              </div>
             </div>
 
             <div class="card">

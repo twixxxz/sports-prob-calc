@@ -16,6 +16,94 @@ export interface ScorelineProb {
   probability: number;
 }
 
+export interface FootballHalfSummary {
+  lambdaHome: number;
+  lambdaAway: number;
+  homeWin: number;
+  draw: number;
+  awayWin: number;
+  over05: number;
+  under05: number;
+  over15: number;
+  under15: number;
+  bttsYes: number;
+  bttsNo: number;
+  topScorelines: ScorelineProb[];
+}
+
+export interface FootballHalvesAndCorrelated {
+  firstHalf: FootballHalfSummary;
+  secondHalf: FootballHalfSummary;
+  doubleChance: {
+    homeOrDraw: number;
+    homeOrAway: number;
+    drawOrAway: number;
+  };
+  htft: {
+    '1/1': number;
+    '1/X': number;
+    '1/2': number;
+    'X/1': number;
+    'X/X': number;
+    'X/2': number;
+    '2/1': number;
+    '2/X': number;
+    '2/2': number;
+  };
+}
+
+export type FootballLegKey =
+  | 'ft_1'
+  | 'ft_x'
+  | 'ft_2'
+  | 'dc_1x'
+  | 'dc_12'
+  | 'dc_x2'
+  | 'ft_o15'
+  | 'ft_u15'
+  | 'ft_o25'
+  | 'ft_u25'
+  | 'ft_o35'
+  | 'ft_u35'
+  | 'ft_btts_yes'
+  | 'ft_btts_no'
+  | 'h1_1'
+  | 'h1_x'
+  | 'h1_2'
+  | 'h1_o05'
+  | 'h1_u05'
+  | 'h1_o15'
+  | 'h1_u15'
+  | 'h1_btts_yes'
+  | 'h1_btts_no'
+  | 'h2_1'
+  | 'h2_x'
+  | 'h2_2'
+  | 'h2_o05'
+  | 'h2_u05'
+  | 'h2_o15'
+  | 'h2_u15'
+  | 'h2_btts_yes'
+  | 'h2_btts_no'
+  | 'htft_11'
+  | 'htft_x1'
+  | 'htft_xx'
+  | 'htft_x2'
+  | 'htft_22';
+
+export interface FootballCorrelatedSlipResult {
+  legCount: number;
+  correlatedProb: number;
+  independentProb: number;
+  correlationLift: number;
+  fairCombinedOdds: number | null;
+  impliedProb: number | null;
+  edge: number | null;
+  ev: number | null;
+  kellyFraction: number | null;
+  suggestedStake: number | null;
+}
+
 export interface FootballModelResult {
   lambdaHome: number;
   lambdaAway: number;
@@ -238,6 +326,316 @@ export function computeFootballPoisson(
     bttsYes,
     bttsNo: Math.max(0, 1 - bttsYes),
     topScorelines,
+  };
+}
+
+function computeSingleHalfPoisson(lambdaHome: number, lambdaAway: number, maxGoals = 6): FootballHalfSummary {
+  const hp: number[] = [];
+  const ap: number[] = [];
+  for (let g = 0; g <= maxGoals; g++) {
+    hp.push(poissonPmf(g, lambdaHome));
+    ap.push(poissonPmf(g, lambdaAway));
+  }
+
+  let homeWin = 0;
+  let draw = 0;
+  let awayWin = 0;
+  let over05 = 0;
+  let over15 = 0;
+  let bttsYes = 0;
+  let totalMass = 0;
+  const scorelines: ScorelineProb[] = [];
+
+  for (let h = 0; h <= maxGoals; h++) {
+    for (let a = 0; a <= maxGoals; a++) {
+      const p = hp[h] * ap[a];
+      totalMass += p;
+      if (h > a) homeWin += p;
+      else if (h === a) draw += p;
+      else awayWin += p;
+      if (h + a >= 1) over05 += p;
+      if (h + a >= 2) over15 += p;
+      if (h >= 1 && a >= 1) bttsYes += p;
+      scorelines.push({ homeGoals: h, awayGoals: a, probability: p });
+    }
+  }
+
+  const norm = totalMass > 0 ? totalMass : 1;
+  homeWin /= norm;
+  draw /= norm;
+  awayWin /= norm;
+  over05 /= norm;
+  over15 /= norm;
+  bttsYes /= norm;
+  scorelines.sort((a, b) => b.probability - a.probability);
+
+  return {
+    lambdaHome,
+    lambdaAway,
+    homeWin,
+    draw,
+    awayWin,
+    over05,
+    under05: Math.max(0, 1 - over05),
+    over15,
+    under15: Math.max(0, 1 - over15),
+    bttsYes,
+    bttsNo: Math.max(0, 1 - bttsYes),
+    topScorelines: scorelines.slice(0, 4).map((s) => ({ ...s, probability: s.probability / norm })),
+  };
+}
+
+function footballLegSatisfied(key: FootballLegKey, h1: number, a1: number, h2: number, a2: number): boolean {
+  const hf = h1 + h2;
+  const af = a1 + a2;
+  switch (key) {
+    case 'ft_1':
+      return hf > af;
+    case 'ft_x':
+      return hf === af;
+    case 'ft_2':
+      return hf < af;
+    case 'dc_1x':
+      return hf >= af;
+    case 'dc_12':
+      return hf !== af;
+    case 'dc_x2':
+      return hf <= af;
+    case 'ft_o15':
+      return hf + af >= 2;
+    case 'ft_u15':
+      return hf + af <= 1;
+    case 'ft_o25':
+      return hf + af >= 3;
+    case 'ft_u25':
+      return hf + af <= 2;
+    case 'ft_o35':
+      return hf + af >= 4;
+    case 'ft_u35':
+      return hf + af <= 3;
+    case 'ft_btts_yes':
+      return hf >= 1 && af >= 1;
+    case 'ft_btts_no':
+      return hf === 0 || af === 0;
+    case 'h1_1':
+      return h1 > a1;
+    case 'h1_x':
+      return h1 === a1;
+    case 'h1_2':
+      return h1 < a1;
+    case 'h1_o05':
+      return h1 + a1 >= 1;
+    case 'h1_u05':
+      return h1 + a1 === 0;
+    case 'h1_o15':
+      return h1 + a1 >= 2;
+    case 'h1_u15':
+      return h1 + a1 <= 1;
+    case 'h1_btts_yes':
+      return h1 >= 1 && a1 >= 1;
+    case 'h1_btts_no':
+      return h1 === 0 || a1 === 0;
+    case 'h2_1':
+      return h2 > a2;
+    case 'h2_x':
+      return h2 === a2;
+    case 'h2_2':
+      return h2 < a2;
+    case 'h2_o05':
+      return h2 + a2 >= 1;
+    case 'h2_u05':
+      return h2 + a2 === 0;
+    case 'h2_o15':
+      return h2 + a2 >= 2;
+    case 'h2_u15':
+      return h2 + a2 <= 1;
+    case 'h2_btts_yes':
+      return h2 >= 1 && a2 >= 1;
+    case 'h2_btts_no':
+      return h2 === 0 || a2 === 0;
+    case 'htft_11':
+      return h1 > a1 && hf > af;
+    case 'htft_x1':
+      return h1 === a1 && hf > af;
+    case 'htft_xx':
+      return h1 === a1 && hf === af;
+    case 'htft_x2':
+      return h1 === a1 && hf < af;
+    case 'htft_22':
+      return h1 < a1 && hf < af;
+  }
+}
+
+/**
+ * Compute 1st Half (45% of goals), 2nd Half (55% of goals), Double Chance, and exact correlated HT/FT.
+ */
+export function computeFootballHalves(
+  lambdaHome: number,
+  lambdaAway: number,
+  firstHalfShare = 0.45,
+): FootballHalvesAndCorrelated {
+  const lh1 = Math.max(0.02, lambdaHome * firstHalfShare);
+  const la1 = Math.max(0.02, lambdaAway * firstHalfShare);
+  const lh2 = Math.max(0.02, lambdaHome * (1 - firstHalfShare));
+  const la2 = Math.max(0.02, lambdaAway * (1 - firstHalfShare));
+
+  const firstHalf = computeSingleHalfPoisson(lh1, la1, 6);
+  const secondHalf = computeSingleHalfPoisson(lh2, la2, 6);
+
+  const maxG = 5;
+  const pH1 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, lh1));
+  const pA1 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, la1));
+  const pH2 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, lh2));
+  const pA2 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, la2));
+
+  const htft = {
+    '1/1': 0,
+    '1/X': 0,
+    '1/2': 0,
+    'X/1': 0,
+    'X/X': 0,
+    'X/2': 0,
+    '2/1': 0,
+    '2/X': 0,
+    '2/2': 0,
+  };
+  let ftHome = 0;
+  let ftDraw = 0;
+  let ftAway = 0;
+  let mass = 0;
+
+  for (let h1 = 0; h1 <= maxG; h1++) {
+    for (let a1 = 0; a1 <= maxG; a1++) {
+      const p1 = pH1[h1] * pA1[a1];
+      const htKey = h1 > a1 ? '1' : h1 === a1 ? 'X' : '2';
+      for (let h2 = 0; h2 <= maxG; h2++) {
+        for (let a2 = 0; a2 <= maxG; a2++) {
+          const p = p1 * pH2[h2] * pA2[a2];
+          mass += p;
+          const hf = h1 + h2;
+          const af = a1 + a2;
+          const ftKey = hf > af ? '1' : hf === af ? 'X' : '2';
+          if (ftKey === '1') ftHome += p;
+          else if (ftKey === 'X') ftDraw += p;
+          else ftAway += p;
+          htft[`${htKey}/${ftKey}` as keyof typeof htft] += p;
+        }
+      }
+    }
+  }
+
+  const norm = mass > 0 ? mass : 1;
+  for (const k of Object.keys(htft) as Array<keyof typeof htft>) {
+    htft[k] /= norm;
+  }
+  ftHome /= norm;
+  ftDraw /= norm;
+  ftAway /= norm;
+
+  return {
+    firstHalf,
+    secondHalf,
+    doubleChance: {
+      homeOrDraw: ftHome + ftDraw,
+      homeOrAway: ftHome + ftAway,
+      drawOrAway: ftDraw + ftAway,
+    },
+    htft,
+  };
+}
+
+/**
+ * Evaluate a same-game Football Bet Builder slip with exact joint correlation over the (1H x 2H) score grid.
+ */
+export function evaluateFootballCorrelatedSlip(params: {
+  lambdaHome: number;
+  lambdaAway: number;
+  legKeys: FootballLegKey[];
+  offeredOdds: number | null;
+  bankroll: number;
+  kellyMultiplier: number;
+  firstHalfShare?: number;
+}): FootballCorrelatedSlipResult {
+  if (params.legKeys.length === 0) {
+    return {
+      legCount: 0,
+      correlatedProb: 0,
+      independentProb: 0,
+      correlationLift: 0,
+      fairCombinedOdds: null,
+      impliedProb: params.offeredOdds ? impliedProbability(params.offeredOdds) : null,
+      edge: null,
+      ev: null,
+      kellyFraction: null,
+      suggestedStake: null,
+    };
+  }
+
+  const share = params.firstHalfShare ?? 0.45;
+  const lh1 = Math.max(0.02, params.lambdaHome * share);
+  const la1 = Math.max(0.02, params.lambdaAway * share);
+  const lh2 = Math.max(0.02, params.lambdaHome * (1 - share));
+  const la2 = Math.max(0.02, params.lambdaAway * (1 - share));
+
+  const maxG = 5;
+  const pH1 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, lh1));
+  const pA1 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, la1));
+  const pH2 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, lh2));
+  const pA2 = Array.from({ length: maxG + 1 }, (_, g) => poissonPmf(g, la2));
+
+  const legMarginals = new Array<number>(params.legKeys.length).fill(0);
+  let joint = 0;
+  let mass = 0;
+
+  for (let h1 = 0; h1 <= maxG; h1++) {
+    for (let a1 = 0; a1 <= maxG; a1++) {
+      const p1 = pH1[h1] * pA1[a1];
+      for (let h2 = 0; h2 <= maxG; h2++) {
+        for (let a2 = 0; a2 <= maxG; a2++) {
+          const p = p1 * pH2[h2] * pA2[a2];
+          mass += p;
+          let allHit = true;
+          for (let i = 0; i < params.legKeys.length; i++) {
+            if (footballLegSatisfied(params.legKeys[i], h1, a1, h2, a2)) {
+              legMarginals[i] += p;
+            } else {
+              allHit = false;
+            }
+          }
+          if (allHit) joint += p;
+        }
+      }
+    }
+  }
+
+  const norm = mass > 0 ? mass : 1;
+  const correlatedProb = Math.max(0, Math.min(1, joint / norm));
+  let independentProb = 1;
+  for (const m of legMarginals) {
+    independentProb *= Math.max(0, Math.min(1, m / norm));
+  }
+
+  const correlationLift = independentProb > 0 ? (correlatedProb - independentProb) / independentProb : 0;
+  const fairCombinedOdds = correlatedProb > 0.0001 ? 1 / correlatedProb : null;
+  const imp = params.offeredOdds !== null ? impliedProbability(params.offeredOdds) : null;
+  const ev = params.offeredOdds !== null ? expectedValue(correlatedProb, params.offeredOdds) : null;
+  const edge = imp !== null ? correlatedProb - imp : null;
+  const kelly =
+    params.offeredOdds !== null ? kellyStakeFraction(correlatedProb, params.offeredOdds, params.kellyMultiplier) : null;
+  const safeBankroll = Number.isFinite(params.bankroll) && params.bankroll > 0 ? params.bankroll : 0;
+  const suggestedStake = kelly !== null && safeBankroll > 0 ? kelly * safeBankroll : null;
+
+  return {
+    legCount: params.legKeys.length,
+    correlatedProb,
+    independentProb,
+    correlationLift,
+    fairCombinedOdds,
+    impliedProb: imp,
+    edge,
+    ev,
+    kellyFraction: kelly,
+    suggestedStake,
   };
 }
 

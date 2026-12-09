@@ -3,10 +3,12 @@ import test from 'node:test';
 import {
   calculateOverround,
   computeBasketballModel,
+  computeFootballHalves,
   computeFootballPoisson,
   computePlayerProp,
   estimateFootballLambdas,
   evaluateBetBuilder,
+  evaluateFootballCorrelatedSlip,
   evaluateMarketGroup,
   expectedValue,
   impliedProbability,
@@ -148,4 +150,34 @@ test('evaluateBetBuilder combines legs, applies correlation, and computes EV & K
   assert.ok(Math.abs(res.independentProb - 0.3) < 1e-9);
   assert.ok(res.ev !== null && Math.abs(res.ev - 0.2) < 1e-9);
   assert.ok(res.suggestedStake !== null && res.suggestedStake > 0);
+});
+
+test('computeFootballHalves and evaluateFootballCorrelatedSlip capture exact 1H/2H correlation', () => {
+  const halves = computeFootballHalves(1.8, 1.0);
+  const htftSum = Object.values(halves.htft).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(htftSum - 1) < 1e-6);
+  assert.ok(halves.secondHalf.over05 > halves.firstHalf.over05);
+
+  // Contradictory legs (Home Win + Away Win) must yield 0 correlated prob
+  const impossible = evaluateFootballCorrelatedSlip({
+    lambdaHome: 1.8,
+    lambdaAway: 1.0,
+    legKeys: ['ft_1', 'ft_2'],
+    offeredOdds: 5.0,
+    bankroll: 1000,
+    kellyMultiplier: 0.25,
+  });
+  assert.equal(impossible.correlatedProb, 0);
+
+  // Positively correlated legs (1st Half Home Win + Full Time Home Win) => joint > independent
+  const posCorr = evaluateFootballCorrelatedSlip({
+    lambdaHome: 1.8,
+    lambdaAway: 1.0,
+    legKeys: ['h1_1', 'ft_1'],
+    offeredOdds: 3.0,
+    bankroll: 1000,
+    kellyMultiplier: 0.25,
+  });
+  assert.ok(posCorr.correlatedProb > posCorr.independentProb);
+  assert.ok(posCorr.correlationLift > 0);
 });

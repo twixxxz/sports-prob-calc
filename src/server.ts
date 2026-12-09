@@ -7,6 +7,7 @@ import {
   fetchLeagueLiveData,
   fetchNbaPlayerStats,
   fetchNbaRoster,
+  searchAllFootballTeams,
   type SportKey,
 } from './liveData.js';
 
@@ -65,6 +66,22 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, data);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch live sports data.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/football/search') {
+    const q = parsedUrl.searchParams.get('q') ?? '';
+    if (q.trim().length < 2) {
+      sendJson(res, 200, { query: q, teams: [] });
+      return;
+    }
+    try {
+      const teams = await searchAllFootballTeams(q);
+      sendJson(res, 200, { query: q, teams });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to search football teams.';
       sendJson(res, 502, { error: message });
     }
     return;

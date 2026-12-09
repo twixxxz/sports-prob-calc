@@ -248,16 +248,19 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
     const statusText =
       phTime ?? ev.status?.type?.shortDetail ?? (state === 'in' ? 'LIVE' : 'Scheduled');
 
+    const homeTeamName = home.team.displayName ?? home.team.shortDisplayName ?? 'Home';
+    const awayTeamName = away.team.displayName ?? away.team.shortDisplayName ?? 'Away';
+
     matches.push({
       id: ev.id,
-      shortName: ev.shortName ?? `${away.team.shortDisplayName ?? 'Away'} @ ${home.team.shortDisplayName ?? 'Home'}`,
+      shortName: `${homeTeamName} vs ${awayTeamName}`,
       statusText,
       state,
       homeTeamId: home.team.id,
-      homeTeamName: home.team.displayName ?? home.team.shortDisplayName ?? 'Home',
+      homeTeamName,
       homeScore: home.score ?? '0',
       awayTeamId: away.team.id,
-      awayTeamName: away.team.displayName ?? away.team.shortDisplayName ?? 'Away',
+      awayTeamName,
       awayScore: away.score ?? '0',
     });
   }
@@ -470,4 +473,64 @@ export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerS
   }
   playerCache.set(athleteId, { expiresAt: now + 300_000, stats });
   return stats;
+}
+
+export interface GlobalFootballTeamResult extends LiveTeamStats {
+  league: string;
+  leagueName: string;
+  leagueAvgScored: number;
+}
+
+let allFootballDirCache: { expiresAt: number; teams: GlobalFootballTeamResult[] } | null = null;
+
+export async function searchAllFootballTeams(query: string): Promise<GlobalFootballTeamResult[]> {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+
+  const now = Date.now();
+  if (!allFootballDirCache || allFootballDirCache.expiresAt <= now) {
+    const leagueKeys = Object.keys(ALLOWED_LEAGUES.football);
+    const settled = await Promise.allSettled(
+      leagueKeys.map(async (leagueKey) => {
+        const meta = ALLOWED_LEAGUES.football[leagueKey];
+        const url = `https://site.api.espn.com/apis/v2/sports/${meta.espnSport}/${leagueKey}/standings`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+        if (!res.ok) return [] as GlobalFootballTeamResult[];
+        const json = (await res.json()) as EspnStandingsPayload;
+        const { teams, leagueAvgScored } = parseEspnStandings(json, 'football');
+        const avg = leagueAvgScored ?? 1.35;
+        return teams.map((t) => ({
+          ...t,
+          league: leagueKey,
+          leagueName: meta.label,
+          leagueAvgScored: avg,
+        }));
+      }),
+    );
+
+    const combined: GlobalFootballTeamResult[] = [];
+    for (const r of settled) {
+      if (r.status === 'fulfilled') {
+        combined.push(...r.value);
+      }
+    }
+    allFootballDirCache = { expiresAt: now + 300_000, teams: combined };
+  }
+
+  // Deduplicate by teamId + league, prioritize prefix matches
+  const matches = allFootballDirCache.teams.filter(
+    (t) =>
+      t.name.toLowerCase().includes(q) ||
+      t.shortName.toLowerCase().includes(q) ||
+      t.leagueName.toLowerCase().includes(q),
+  );
+
+  matches.sort((a, b) => {
+    const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return a.name.localeCompare(b.name);
+  });
+
+  return matches.slice(0, 30);
 }
