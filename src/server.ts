@@ -1,0 +1,93 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ALLOWED_LEAGUES, fetchLeagueLiveData, type SportKey } from './liveData.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+const publicDir = path.join(rootDir, 'public');
+const distDir = path.join(rootDir, 'dist');
+
+const PORT = Number(process.env.PORT ?? 4173);
+const HOST = process.env.HOST ?? '0.0.0.0';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function resolveSafePath(baseDir: string, reqPath: string): string | null {
+  const cleaned = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '');
+  const fullPath = path.join(baseDir, cleaned);
+  if (!fullPath.startsWith(baseDir)) return null;
+  return fullPath;
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(body));
+}
+
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
+  const urlPath = parsedUrl.pathname;
+
+  if (urlPath === '/healthz') {
+    sendJson(res, 200, { status: 'ok' });
+    return;
+  }
+
+  if (urlPath === '/api/live') {
+    const sport = parsedUrl.searchParams.get('sport') as SportKey | null;
+    const league = parsedUrl.searchParams.get('league') ?? '';
+    const refresh = parsedUrl.searchParams.get('refresh') === '1';
+
+    if (!sport || !(sport in ALLOWED_LEAGUES) || !(league in ALLOWED_LEAGUES[sport])) {
+      sendJson(res, 400, { error: 'Invalid sport or league parameter.' });
+      return;
+    }
+
+    try {
+      const data = await fetchLeagueLiveData(sport, league, refresh);
+      sendJson(res, 200, data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch live sports data.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  let targetFile: string | null = null;
+  if (urlPath === '/' || urlPath === '/index.html') {
+    targetFile = path.join(publicDir, 'index.html');
+  } else if (urlPath.startsWith('/dist/')) {
+    targetFile = resolveSafePath(distDir, urlPath.slice('/dist/'.length));
+  } else {
+    targetFile = resolveSafePath(publicDir, urlPath.replace(/^\/+/, ''));
+  }
+
+  if (!targetFile || !fs.existsSync(targetFile) || !fs.statSync(targetFile).isFile()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return;
+  }
+
+  const ext = path.extname(targetFile);
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] ?? 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  });
+  fs.createReadStream(targetFile).pipe(res);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Sports Probability Calculator running at http://${HOST}:${PORT}`);
+});

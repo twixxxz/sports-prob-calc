@@ -1,0 +1,21 @@
+{
+  "name": "sports-prob-calc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Football & Basketball probability, no-vig odds, EV, and Kelly calculator",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test dist/math.test.js dist/liveData.test.js",
+    "start": "node dist/server.js",
+    "dev": "tsc && node dist/server.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  }
+}

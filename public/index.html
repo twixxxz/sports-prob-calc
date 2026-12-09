@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sports Probability &amp; 1xBet Odds Analyzer</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-inner">
+        <div>
+          <h1>Sports Probability &amp; Odds Analyzer</h1>
+          <p class="subtitle">Football (Poisson) &amp; Basketball (Normal) models with no-vig odds, EV, and Kelly sizing</p>
+        </div>
+        <div class="header-controls">
+          <div class="sport-tabs" role="tablist" aria-label="Sport selection">
+            <button
+              id="tab-football"
+              class="tab-btn active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-football"
+              type="button"
+            >
+              Football
+            </button>
+            <button
+              id="tab-basketball"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-basketball"
+              type="button"
+            >
+              Basketball
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="bankroll-bar card" aria-label="Bankroll settings">
+        <div class="field-row">
+          <label class="field">
+            <span>Bankroll</span>
+            <input id="bankroll" type="number" min="0" step="10" value="1000" />
+          </label>
+          <label class="field">
+            <span>Kelly Multiplier</span>
+            <select id="kelly-multiplier">
+              <option value="0.25" selected>Quarter Kelly (0.25x) — Safer</option>
+              <option value="0.5">Half Kelly (0.50x) — Balanced</option>
+              <option value="1">Full Kelly (1.00x) — Aggressive</option>
+            </select>
+          </label>
+          <div class="bar-actions">
+            <button id="btn-sample" class="btn secondary" type="button">Load Sample</button>
+            <button id="btn-reset" class="btn ghost" type="button">Clear Odds</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- FOOTBALL PANEL -->
+      <section id="panel-football" class="sport-panel" role="tabpanel" aria-labelledby="tab-football">
+        <div class="card live-selector-card">
+          <div class="card-header">
+            <h2>Live Team &amp; Match Selection (Football)</h2>
+            <div class="live-toolbar">
+              <span id="fb-live-status" class="badge">Loading live data...</span>
+              <button id="fb-refresh-live" class="btn ghost small" type="button">Refresh Live</button>
+            </div>
+          </div>
+          <div class="live-controls-grid">
+            <label class="field">
+              <span>League (28 available)</span>
+              <select id="fb-league">
+                <optgroup label="Top Europe">
+                  <option value="eng.1" selected>Premier League (ENG)</option>
+                  <option value="esp.1">La Liga (ESP)</option>
+                  <option value="ita.1">Serie A (ITA)</option>
+                  <option value="ger.1">Bundesliga (GER)</option>
+                  <option value="fra.1">Ligue 1 (FRA)</option>
+                </optgroup>
+                <optgroup label="2nd &amp; 3rd Divisions">
+                  <option value="eng.2">EFL Championship (ENG 2)</option>
+                  <option value="eng.3">EFL League One (ENG 3)</option>
+                  <option value="esp.2">Segunda División (ESP 2)</option>
+                  <option value="ita.2">Serie B (ITA 2)</option>
+                  <option value="ger.2">2. Bundesliga (GER 2)</option>
+                  <option value="fra.2">Ligue 2 (FRA 2)</option>
+                </optgroup>
+                <optgroup label="More Europe">
+                  <option value="ned.1">Eredivisie (NED)</option>
+                  <option value="por.1">Primeira Liga (POR)</option>
+                  <option value="tur.1">Süper Lig (TUR)</option>
+                  <option value="sco.1">Scottish Premiership (SCO)</option>
+                  <option value="bel.1">Belgian Pro League (BEL)</option>
+                </optgroup>
+                <optgroup label="Cups &amp; International">
+                  <option value="uefa.champions">UEFA Champions League</option>
+                  <option value="uefa.europa">UEFA Europa League</option>
+                  <option value="uefa.europa.conf">UEFA Conference League</option>
+                  <option value="conmebol.libertadores">Copa Libertadores</option>
+                  <option value="afc.champions">AFC Champions League</option>
+                </optgroup>
+                <optgroup label="Americas &amp; Asia / Oceania">
+                  <option value="usa.1">MLS (USA)</option>
+                  <option value="mex.1">Liga MX (MEX)</option>
+                  <option value="bra.1">Brasileirão (BRA)</option>
+                  <option value="arg.1">Liga Profesional (ARG)</option>
+                  <option value="jpn.1">J1 League (JPN)</option>
+                  <option value="ksa.1">Saudi Pro League (KSA)</option>
+                  <option value="aus.1">A-League (AUS)</option>
+                </optgroup>
+              </select>
+            </label>
+            <label class="field">
+              <span>Search Team</span>
+              <input id="fb-team-filter" type="search" placeholder="Filter teams..." />
+            </label>
+            <label class="field">
+              <span>Home Team</span>
+              <select id="fb-home-team">
+                <option value="">Select Home Team...</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Away Team</span>
+              <select id="fb-away-team">
+                <option value="">Select Away Team...</option>
+              </select>
+            </label>
+          </div>
+          <div id="fb-live-matches-wrap" class="live-matches-wrap">
+            <span class="section-label inline-label">Live &amp; Today's Matches (click to load):</span>
+            <div id="fb-live-matches" class="match-strip"></div>
+          </div>
+          <p id="fb-live-error" class="error-msg hidden" role="alert"></p>
+        </div>
+
+        <div class="layout-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Match Inputs (Football)</h2>
+              <div class="mode-toggle" role="group" aria-label="Football input mode">
+                <button id="fb-mode-avg" class="chip active" type="button" aria-pressed="true">Team Averages</button>
+                <button id="fb-mode-xg" class="chip" type="button" aria-pressed="false">Direct xG</button>
+              </div>
+            </div>
+
+            <div id="fb-avg-fields" class="form-grid">
+              <label class="field">
+                <span>Home Avg Goals Scored</span>
+                <input id="fb-home-scored" type="number" min="0" max="8" step="0.05" value="1.85" />
+              </label>
+              <label class="field">
+                <span>Home Avg Goals Conceded</span>
+                <input id="fb-home-conceded" type="number" min="0" max="8" step="0.05" value="0.95" />
+              </label>
+              <label class="field">
+                <span>Away Avg Goals Scored</span>
+                <input id="fb-away-scored" type="number" min="0" max="8" step="0.05" value="1.25" />
+              </label>
+              <label class="field">
+                <span>Away Avg Goals Conceded</span>
+                <input id="fb-away-conceded" type="number" min="0" max="8" step="0.05" value="1.40" />
+              </label>
+              <label class="field">
+                <span>League Avg Goals / Team</span>
+                <input id="fb-league-avg" type="number" min="0.5" max="4" step="0.05" value="1.35" />
+              </label>
+            </div>
+
+            <div id="fb-xg-fields" class="form-grid hidden">
+              <label class="field">
+                <span>Home Expected Goals (&lambda;)</span>
+                <input id="fb-lambda-home" type="number" min="0.05" max="8" step="0.05" value="1.90" />
+              </label>
+              <label class="field">
+                <span>Away Expected Goals (&lambda;)</span>
+                <input id="fb-lambda-away" type="number" min="0.05" max="8" step="0.05" value="0.90" />
+              </label>
+            </div>
+
+            <h3 class="section-label">1xBet Decimal Odds</h3>
+            <div class="form-grid three-col">
+              <label class="field">
+                <span>Home Win (1)</span>
+                <input id="fb-odds-1" type="number" min="1.01" step="0.01" value="1.78" placeholder="e.g. 1.78" />
+              </label>
+              <label class="field">
+                <span>Draw (X)</span>
+                <input id="fb-odds-x" type="number" min="1.01" step="0.01" value="3.80" placeholder="e.g. 3.80" />
+              </label>
+              <label class="field">
+                <span>Away Win (2)</span>
+                <input id="fb-odds-2" type="number" min="1.01" step="0.01" value="4.60" placeholder="e.g. 4.60" />
+              </label>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Over 2.5 Goals</span>
+                <input id="fb-odds-o25" type="number" min="1.01" step="0.01" value="1.85" placeholder="Optional" />
+              </label>
+              <label class="field">
+                <span>Under 2.5 Goals</span>
+                <input id="fb-odds-u25" type="number" min="1.01" step="0.01" value="2.02" placeholder="Optional" />
+              </label>
+              <label class="field">
+                <span>BTTS Yes</span>
+                <input id="fb-odds-btts-yes" type="number" min="1.01" step="0.01" value="1.92" placeholder="Optional" />
+              </label>
+              <label class="field">
+                <span>BTTS No</span>
+                <input id="fb-odds-btts-no" type="number" min="1.01" step="0.01" value="1.90" placeholder="Optional" />
+              </label>
+            </div>
+            <p id="fb-error" class="error-msg hidden" role="alert"></p>
+          </div>
+
+          <div class="results-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>Model Projection</h2>
+                <span id="fb-overround" class="badge">1X2 Margin: —</span>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi">
+                  <span class="kpi-label">Expected Goals</span>
+                  <strong id="fb-expected-goals" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Home / Draw / Away</span>
+                  <strong id="fb-1x2-summary" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Over 2.5 / BTTS Yes</span>
+                  <strong id="fb-totals-summary" class="kpi-value">—</strong>
+                </div>
+              </div>
+
+              <h3 class="section-label">Most Likely Scorelines</h3>
+              <div id="fb-scorelines" class="scoreline-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Odds &amp; Expected Value</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Market</th>
+                      <th>Odds</th>
+                      <th>Implied</th>
+                      <th>No-Vig</th>
+                      <th>Model</th>
+                      <th>Edge</th>
+                      <th>EV</th>
+                      <th>Stake</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fb-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BASKETBALL PANEL -->
+      <section id="panel-basketball" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-basketball">
+        <div class="card live-selector-card">
+          <div class="card-header">
+            <h2>Live Team &amp; Match Selection (Basketball)</h2>
+            <div class="live-toolbar">
+              <span id="bb-live-status" class="badge">Loading live data...</span>
+              <button id="bb-refresh-live" class="btn ghost small" type="button">Refresh Live</button>
+            </div>
+          </div>
+          <div class="live-controls-grid">
+            <label class="field">
+              <span>League (6 available)</span>
+              <select id="bb-league">
+                <option value="nba" selected>NBA</option>
+                <option value="wnba">WNBA</option>
+                <option value="mens-college-basketball">NCAA Men (D1)</option>
+                <option value="womens-college-basketball">NCAA Women (D1)</option>
+                <option value="nba-development">NBA G League</option>
+                <option value="fiba">FIBA International</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Search Team</span>
+              <input id="bb-team-filter" type="search" placeholder="Filter teams..." />
+            </label>
+            <label class="field">
+              <span>Home Team</span>
+              <select id="bb-home-team">
+                <option value="">Select Home Team...</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Away Team</span>
+              <select id="bb-away-team">
+                <option value="">Select Away Team...</option>
+              </select>
+            </label>
+          </div>
+          <div id="bb-live-matches-wrap" class="live-matches-wrap">
+            <span class="section-label inline-label">Live &amp; Today's Matches (click to load):</span>
+            <div id="bb-live-matches" class="match-strip"></div>
+          </div>
+          <p id="bb-live-error" class="error-msg hidden" role="alert"></p>
+        </div>
+
+        <div class="layout-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Match Inputs (Basketball)</h2>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Home Avg Pts Scored</span>
+                <input id="bb-home-scored" type="number" min="40" max="160" step="0.5" value="116.5" />
+              </label>
+              <label class="field">
+                <span>Home Avg Pts Allowed</span>
+                <input id="bb-home-allowed" type="number" min="40" max="160" step="0.5" value="110.0" />
+              </label>
+              <label class="field">
+                <span>Away Avg Pts Scored</span>
+                <input id="bb-away-scored" type="number" min="40" max="160" step="0.5" value="112.0" />
+              </label>
+              <label class="field">
+                <span>Away Avg Pts Allowed</span>
+                <input id="bb-away-allowed" type="number" min="40" max="160" step="0.5" value="114.5" />
+              </label>
+              <label class="field">
+                <span>Home-Court Advantage</span>
+                <input id="bb-hca" type="number" min="0" max="15" step="0.5" value="3.0" />
+              </label>
+              <label class="field">
+                <span>Margin Std Dev</span>
+                <input id="bb-margin-std" type="number" min="3" max="25" step="0.5" value="11.5" />
+              </label>
+              <label class="field">
+                <span>Total Pts Std Dev</span>
+                <input id="bb-total-std" type="number" min="5" max="35" step="0.5" value="18.0" />
+              </label>
+            </div>
+
+            <h3 class="section-label">1xBet Moneyline Odds</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Home Win (1)</span>
+                <input id="bb-odds-home" type="number" min="1.01" step="0.01" value="1.48" />
+              </label>
+              <label class="field">
+                <span>Away Win (2)</span>
+                <input id="bb-odds-away" type="number" min="1.01" step="0.01" value="2.75" />
+              </label>
+            </div>
+
+            <h3 class="section-label">Spread &amp; Total Lines</h3>
+            <div class="form-grid three-col">
+              <label class="field">
+                <span>Home Spread</span>
+                <input id="bb-spread-line" type="number" step="0.5" value="-5.5" />
+              </label>
+              <label class="field">
+                <span>Home Spread Odds</span>
+                <input id="bb-odds-spread-home" type="number" min="1.01" step="0.01" value="1.91" />
+              </label>
+              <label class="field">
+                <span>Away Spread Odds</span>
+                <input id="bb-odds-spread-away" type="number" min="1.01" step="0.01" value="1.91" />
+              </label>
+            </div>
+
+            <div class="form-grid three-col">
+              <label class="field">
+                <span>Total Points Line</span>
+                <input id="bb-total-line" type="number" min="80" max="320" step="0.5" value="226.5" />
+              </label>
+              <label class="field">
+                <span>Over Odds</span>
+                <input id="bb-odds-over" type="number" min="1.01" step="0.01" value="1.92" />
+              </label>
+              <label class="field">
+                <span>Under Odds</span>
+                <input id="bb-odds-under" type="number" min="1.01" step="0.01" value="1.90" />
+              </label>
+            </div>
+            <p id="bb-error" class="error-msg hidden" role="alert"></p>
+          </div>
+
+          <div class="results-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>Model Projection</h2>
+                <span id="bb-overround" class="badge">ML Margin: —</span>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi">
+                  <span class="kpi-label">Projected Score</span>
+                  <strong id="bb-proj-score" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Projected Margin</span>
+                  <strong id="bb-proj-margin" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Projected Total</span>
+                  <strong id="bb-proj-total" class="kpi-value">—</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Odds &amp; Expected Value</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Market</th>
+                      <th>Odds</th>
+                      <th>Implied</th>
+                      <th>No-Vig</th>
+                      <th>Model</th>
+                      <th>Edge</th>
+                      <th>EV</th>
+                      <th>Stake</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bb-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      Statistical estimates only (Poisson / Normal models). Probabilities do not account for injuries, weather, or lineup news and do not guarantee wins.
+    </footer>
+
+    <script type="module" src="/dist/app.js"></script>
+  </body>
+</html>
