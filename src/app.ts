@@ -284,9 +284,15 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
     applyTeamFilter(sport);
     renderMatchStrip(sport, payload.matches);
 
-    const timeStr = new Date(payload.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    statusEl.textContent = `${payload.teams.length} teams • Updated ${timeStr}`;
+    const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
+      timeZone: 'Asia/Manila',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    statusEl.textContent = `${payload.teams.length} teams • ${timeStr} PHT`;
   } catch (err) {
+    renderMatchStrip(sport, []);
     statusEl.textContent = 'Live data unavailable';
     errorEl.textContent =
       err instanceof Error
@@ -627,8 +633,13 @@ async function loadNbaPropTeams(forceRefresh = false): Promise<void> {
     }
 
     renderPropMatchStrip();
-    const timeStr = new Date(payload.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    statusEl.textContent = `${nbaMatchesCache.length} games • ${nbaTeamsCache.length} teams • ${timeStr}`;
+    const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
+      timeZone: 'Asia/Manila',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    statusEl.textContent = `${nbaMatchesCache.length} games • ${nbaTeamsCache.length} teams • ${timeStr} PHT`;
   } catch (err) {
     statusEl.textContent = 'Live NBA data unavailable';
     errorEl.textContent = err instanceof Error ? err.message : 'Unable to load NBA live data.';

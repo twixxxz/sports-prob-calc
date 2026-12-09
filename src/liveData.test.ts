@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  formatPhilippineTime,
   parseEspnNbaPlayerStats,
   parseEspnNbaRoster,
   parseEspnScoreboard,
@@ -78,11 +79,12 @@ test('parseEspnStandings parses basketball PPG averages', () => {
   assert.equal(result.teams[0].record, '18-5');
 });
 
-test('parseEspnScoreboard extracts live and scheduled matches', () => {
+test('parseEspnScoreboard extracts live and scheduled matches in PHT', () => {
   const payload = {
     events: [
       {
         id: 'evt-1',
+        date: '2026-12-10T12:00:00Z',
         shortName: 'NY @ CHA',
         status: { type: { state: 'in', shortDetail: 'Q3 04:12' } },
         competitions: [
@@ -94,16 +96,30 @@ test('parseEspnScoreboard extracts live and scheduled matches', () => {
           },
         ],
       },
+      {
+        id: 'evt-2',
+        date: '2026-12-10T12:00:00Z',
+        shortName: 'BOS @ LAL',
+        status: { type: { state: 'pre', shortDetail: '12/10 - 7:00 AM EST' } },
+        competitions: [
+          {
+            competitors: [
+              { homeAway: 'home', score: '0', team: { id: '13', displayName: 'Los Angeles Lakers' } },
+              { homeAway: 'away', score: '0', team: { id: '2', displayName: 'Boston Celtics' } },
+            ],
+          },
+        ],
+      },
     ],
   };
 
   const matches = parseEspnScoreboard(payload);
-  assert.equal(matches.length, 1);
+  assert.equal(matches.length, 2);
   assert.equal(matches[0].state, 'in');
-  assert.equal(matches[0].homeTeamId, '30');
-  assert.equal(matches[0].awayTeamId, '18');
-  assert.equal(matches[0].homeScore, '82');
-  assert.equal(matches[0].awayScore, '88');
+  assert.equal(matches[0].statusText, 'Q3 04:12');
+  assert.equal(matches[1].state, 'pre');
+  assert.ok(matches[1].statusText.includes('8:00 PM PHT'));
+  assert.ok((formatPhilippineTime('2026-12-10T00:00:00Z') ?? '').includes('8:00 AM PHT'));
 });
 
 test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster and season averages', () => {

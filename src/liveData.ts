@@ -107,6 +107,7 @@ type EspnStandingsPayload = EspnStandingsNode;
 interface EspnScoreboardPayload {
   events?: Array<{
     id?: string;
+    date?: string;
     shortName?: string;
     status?: {
       type?: {
@@ -126,6 +127,21 @@ interface EspnScoreboardPayload {
       }>;
     }>;
   }>;
+}
+
+export function formatPhilippineTime(isoDate: string | undefined): string | null {
+  if (!isoDate) return null;
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return null;
+  const formatted = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Manila',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+  return `${formatted} PHT`;
 }
 
 function getStatValue(stats: EspnStat[] | undefined, name: string): number | null {
@@ -228,11 +244,14 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
 
     const rawState = ev.status?.type?.state;
     const state: 'pre' | 'in' | 'post' = rawState === 'in' || rawState === 'post' ? rawState : 'pre';
+    const phTime = state === 'pre' ? formatPhilippineTime(ev.date) : null;
+    const statusText =
+      phTime ?? ev.status?.type?.shortDetail ?? (state === 'in' ? 'LIVE' : 'Scheduled');
 
     matches.push({
       id: ev.id,
       shortName: ev.shortName ?? `${away.team.shortDisplayName ?? 'Away'} @ ${home.team.shortDisplayName ?? 'Home'}`,
-      statusText: ev.status?.type?.shortDetail ?? (state === 'in' ? 'LIVE' : 'Scheduled'),
+      statusText,
       state,
       homeTeamId: home.team.id,
       homeTeamName: home.team.displayName ?? home.team.shortDisplayName ?? 'Home',
