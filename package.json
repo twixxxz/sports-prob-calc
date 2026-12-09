@@ -8,7 +8,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-client.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsc && node --test dist/math.test.js dist/liveData.test.js",
     "start": "node dist/server.js",
