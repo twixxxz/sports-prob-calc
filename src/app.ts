@@ -942,6 +942,110 @@ const PROP_MARKET_LABELS: Record<NbaPropMarket, string> = {
   threes: '3PM',
 };
 
+const PROP_MARKET_FULL_NAMES: Record<NbaPropMarket, string> = {
+  pts: 'Points',
+  reb: 'Rebounds',
+  ast: 'Assists',
+  pra: 'PTS + REB + AST',
+  pr: 'PTS + REB',
+  pa: 'PTS + AST',
+  threes: '3-Pointers Made',
+};
+
+function selectBestMarketForPlayer(stats: NbaPlayerSeasonStats): NbaPropMarket {
+  const games = stats.recentGames;
+  if (games.length < 3) return 'pts';
+
+  const markets: Array<{ key: NbaPropMarket; avg: number; minThreshold: number }> = [
+    { key: 'pts', avg: stats.pts, minThreshold: 6 },
+    { key: 'reb', avg: stats.reb, minThreshold: 3.5 },
+    { key: 'ast', avg: stats.ast, minThreshold: 3.0 },
+    { key: 'pra', avg: stats.pra, minThreshold: 12 },
+    { key: 'threes', avg: stats.threesAvg, minThreshold: 1.2 },
+  ];
+
+  let bestMarket: NbaPropMarket = 'pts';
+  let bestScore = -Infinity;
+
+  for (const m of markets) {
+    if (m.avg < m.minThreshold) continue;
+    const line = Math.max(0.5, Math.floor(m.avg) - 0.5);
+    const vals = games.map((g) => getGameStatForMarket(g, m.key));
+    const last5 = vals.slice(-5);
+    const l10Hit = vals.filter((v) => v > line).length / vals.length;
+    const l5Avg = last5.reduce((a, b) => a + b, 0) / last5.length;
+    const formBoost = (l5Avg - line) / Math.max(1, line);
+    const score = l10Hit * 0.7 + formBoost * 0.3;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMarket = m.key;
+    }
+  }
+  return bestMarket;
+}
+
+function renderProjectionAnalysisCard(res: PlayerPropResult): void {
+  const card = getEl('prop-projection-card');
+  const playerName = getInput('prop-player-name').value.trim() || 'Player';
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  const line = readNum('prop-line') ?? 0;
+  const seasonAvg = readNum('prop-season-avg') ?? res.projectedMean;
+  const unitName = PROP_MARKET_FULL_NAMES[market].toLowerCase();
+
+  // Compute blended projection using L5, L10, and minutes-adjusted season mean
+  const games = currentNbaPlayerStats?.recentGames ?? [];
+  let displayProjection = res.projectedMean;
+  let analysisHtml = '';
+
+  if (games.length > 0) {
+    const vals = games.map((g) => getGameStatForMarket(g, market));
+    const l10Avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const last5 = vals.slice(-5);
+    const l5Avg = last5.reduce((a, b) => a + b, 0) / last5.length;
+    const hits = vals.filter((v) => v > line).length;
+    const minVal = Math.min(...vals);
+    const maxVal = Math.max(...vals);
+    const recentMinAvg = games.slice(-5).reduce((a, g) => a + g.min, 0) / Math.max(1, Math.min(5, games.length));
+
+    displayProjection = Number((res.projectedMean * 0.45 + l10Avg * 0.3 + l5Avg * 0.25).toFixed(1));
+    const diff = displayProjection - line;
+    const lean = diff >= 0 ? `Over ${line}` : `Under ${line}`;
+    const diffLabel = `${Math.abs(diff).toFixed(1)} ${diff >= 0 ? 'above' : 'below'} the 1xBet line`;
+
+    let matchupContext = '';
+    if (selectedPropMatch) {
+      const selectedTeamId = getSelect('prop-nba-team').value;
+      const oppId =
+        selectedTeamId === selectedPropMatch.homeTeamId ? selectedPropMatch.awayTeamId : selectedPropMatch.homeTeamId;
+      const oppTeam = nbaTeamsCache.find((t) => t.id === oppId);
+      if (oppTeam) {
+        matchupContext = ` ${oppTeam.name} allows ${oppTeam.avgAllowed.toFixed(1)} points/game (${oppTeam.record}).`;
+      }
+    }
+
+    analysisHtml = `Model projects ${playerName} at ${displayProjection.toFixed(1)} ${unitName} — ${diffLabel}, leaning ${lean}. Recent form: ${l5Avg.toFixed(1)} over the last ${last5.length}, ${l10Avg.toFixed(1)} over the last ${vals.length} vs a ${seasonAvg.toFixed(1)} season average. Cleared ${line} in ${hits} of his last ${vals.length} games (range ${minVal}–${maxVal}), logging ${recentMinAvg.toFixed(1)} minutes/game recently.${matchupContext}`;
+  } else {
+    const diff = displayProjection - line;
+    const lean = diff >= 0 ? `Over ${line}` : `Under ${line}`;
+    analysisHtml = `Model projects ${playerName} at ${displayProjection.toFixed(1)} ${unitName} vs the ${line} line (leaning ${lean}, ${fmtPct(diff >= 0 ? res.overProb : res.underProb)} probability). Select a live NBA player above to unlock L5/L10 form and opponent matchup analysis.`;
+  }
+
+  getEl('proj-matchup-line').textContent = selectedPropMatch
+    ? `${selectedPropMatch.awayTeamName} @ ${selectedPropMatch.homeTeamName}`
+    : `${playerName} • Single Prop Projection`;
+  getEl('proj-kickoff').textContent = selectedPropMatch ? selectedPropMatch.statusText : 'Live Model';
+  getEl('proj-market-name').textContent = PROP_MARKET_FULL_NAMES[market];
+
+  const bigNum = getEl('proj-big-num');
+  bigNum.textContent = displayProjection.toFixed(1);
+  bigNum.style.color = displayProjection >= line ? '#4ade80' : '#f87171';
+  getEl('proj-big-unit').textContent = unitName;
+  getEl('proj-book-line').textContent = line.toFixed(1);
+  getEl('proj-analysis-text').textContent = analysisHtml;
+
+  card.classList.remove('hidden');
+}
+
 function applyPlayerStatToMarket(): void {
   if (!currentNbaPlayerStats) return;
   const market = getSelect('prop-market').value as NbaPropMarket;
@@ -1581,7 +1685,9 @@ async function loadNbaPlayer(athleteId: string, playerName: string): Promise<voi
       <span class="stat-chip">3P%<strong>${stats.threePct.toFixed(1)}%</strong></span>
     `;
     stripEl.classList.remove('hidden');
-    statusEl.textContent = `${playerName} • Live season averages`;
+    const bestMkt = selectBestMarketForPlayer(stats);
+    getSelect('prop-market').value = bestMkt;
+    statusEl.textContent = `${playerName} • Auto-selected ${PROP_MARKET_FULL_NAMES[bestMkt]}`;
     applyPlayerStatToMarket();
   } catch (err) {
     stripEl.classList.add('hidden');
@@ -1641,6 +1747,7 @@ function updateNbaProp(): void {
     group.overround !== null ? `Margin: ${(group.overround * 100).toFixed(2)}%` : 'Margin: —';
 
   renderRows(getEl('prop-table-body'), group.rows);
+  renderProjectionAnalysisCard(res);
   renderPlayerPropChart();
 }
 

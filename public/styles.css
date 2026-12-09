@@ -795,6 +795,120 @@ select {
   gap: 0.35rem;
 }
 
+.projection-card {
+  background: linear-gradient(180deg, #111c32 0%, var(--surface) 100%);
+  border-color: #3b4f6e;
+}
+
+.proj-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.proj-kicker {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.proj-matchup {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin-top: 0.15rem;
+}
+
+.proj-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.proj-market-box {
+  text-align: right;
+}
+
+.proj-market-box strong {
+  font-size: 0.95rem;
+}
+
+.proj-numbers-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.proj-big-value {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+
+.proj-big-value strong {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--positive);
+  font-variant-numeric: tabular-nums;
+}
+
+.proj-big-value span {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.proj-big-right {
+  text-align: right;
+}
+
+.proj-book-num {
+  display: block;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.15rem;
+}
+
+.proj-analysis {
+  margin-top: 0.8rem;
+}
+
+.proj-analysis-text {
+  margin: 0.35rem 0 0.75rem;
+  font-size: 0.88rem;
+  color: #cbd5e1;
+  line-height: 1.55;
+}
+
+.proj-risks {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.proj-risks strong {
+  display: block;
+  color: var(--warning);
+  margin-bottom: 0.2rem;
+}
+
+.proj-risks p {
+  margin: 0;
+}
+
 .scoreline-pill {
   background: var(--surface-alt);
   border: 1px solid var(--border);
