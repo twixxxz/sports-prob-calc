@@ -315,8 +315,53 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
   return matches;
 }
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 120_000;
 const cache = new Map<string, { expiresAt: number; data: LeagueLiveResponse }>();
+
+const ESPN_HOSTS = ['https://site.web.api.espn.com', 'https://site.api.espn.com'] as const;
+
+async function fetchEspnJson<T>(apiPath: string): Promise<T> {
+  let lastStatus = 0;
+  let lastError: unknown = null;
+
+  for (const host of ESPN_HOSTS) {
+    try {
+      const res = await fetch(`${host}${apiPath}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      lastStatus = res.status;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (lastStatus > 0) {
+    throw new Error(`ESPN request failed (${lastStatus})`);
+  }
+  throw lastError instanceof Error ? lastError : new Error('ESPN request failed');
+}
+
+async function mapInBatches<T, R>(
+  items: T[],
+  batchSize: number,
+  delayMs: number,
+  fn: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const chunk = items.slice(i, i + batchSize);
+    const chunkRes = await Promise.allSettled(chunk.map(fn));
+    results.push(...chunkRes);
+    if (i + batchSize < items.length && delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return results;
+}
 
 export async function fetchLeagueLiveData(
   sport: SportKey,
@@ -335,38 +380,36 @@ export async function fetchLeagueLiveData(
     return cached.data;
   }
 
-  const standingsUrl = `https://site.api.espn.com/apis/v2/sports/${leagueMeta.espnSport}/${league}/standings`;
-  const scoreboardUrl = `https://site.api.espn.com/apis/site/v2/sports/${leagueMeta.espnSport}/${league}/scoreboard`;
+  const standingsPath = `/apis/v2/sports/${leagueMeta.espnSport}/${league}/standings`;
+  const scoreboardPath = `/apis/site/v2/sports/${leagueMeta.espnSport}/${league}/scoreboard`;
 
-  const [standingsRes, scoreboardRes] = await Promise.all([
-    fetch(standingsUrl, { signal: AbortSignal.timeout(8000) }),
-    fetch(scoreboardUrl, { signal: AbortSignal.timeout(8000) }),
-  ]);
+  try {
+    const [standingsJson, scoreboardJson] = await Promise.all([
+      fetchEspnJson<EspnStandingsPayload>(standingsPath),
+      fetchEspnJson<EspnScoreboardPayload>(scoreboardPath).catch(() => ({ events: [] }) as EspnScoreboardPayload),
+    ]);
 
-  if (!standingsRes.ok) {
-    throw new Error(`Standings request failed (${standingsRes.status})`);
+    const { teams, leagueAvgScored } = parseEspnStandings(standingsJson, sport);
+    const matches = parseEspnScoreboard(scoreboardJson);
+
+    const data: LeagueLiveResponse = {
+      sport,
+      league,
+      leagueName: leagueMeta.label,
+      updatedAt: new Date().toISOString(),
+      leagueAvgScored,
+      teams,
+      matches,
+    };
+
+    cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, data });
+    return data;
+  } catch (err) {
+    if (cached) {
+      return cached.data;
+    }
+    throw err;
   }
-
-  const standingsJson = (await standingsRes.json()) as EspnStandingsPayload;
-  const scoreboardJson = scoreboardRes.ok
-    ? ((await scoreboardRes.json()) as EspnScoreboardPayload)
-    : { events: [] };
-
-  const { teams, leagueAvgScored } = parseEspnStandings(standingsJson, sport);
-  const matches = parseEspnScoreboard(scoreboardJson);
-
-  const data: LeagueLiveResponse = {
-    sport,
-    league,
-    leagueName: leagueMeta.label,
-    updatedAt: new Date().toISOString(),
-    leagueAvgScored,
-    teams,
-    matches,
-  };
-
-  cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, data });
-  return data;
 }
 
 export interface NbaRosterPlayer {
@@ -610,12 +653,7 @@ export async function fetchNbaRoster(teamId: string): Promise<NbaRosterPlayer[]>
     return cached.players;
   }
 
-  const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${teamId}/roster`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) {
-    throw new Error(`NBA roster request failed (${res.status})`);
-  }
-  const json = (await res.json()) as EspnRosterPayload;
+  const json = await fetchEspnJson<EspnRosterPayload>(`/apis/site/v2/sports/basketball/nba/teams/${teamId}/roster`);
   const players = parseEspnNbaRoster(json);
   rosterCache.set(teamId, { expiresAt: now + 600_000, players });
   return players;
@@ -631,23 +669,19 @@ export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerS
     return cached.stats;
   }
 
-  const overviewUrl = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/overview`;
-  const gamelogUrl = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/gamelog`;
-  const [overviewRes, gamelogRes] = await Promise.all([
-    fetch(overviewUrl, { signal: AbortSignal.timeout(8000) }),
-    fetch(gamelogUrl, { signal: AbortSignal.timeout(8000) }),
+  const [overviewJson, gamelogJson] = await Promise.all([
+    fetchEspnJson<EspnAthleteOverviewPayload>(`/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/overview`),
+    fetchEspnJson<EspnGameLogPayload>(`/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/gamelog`).catch(
+      () => null,
+    ),
   ]);
-  if (!overviewRes.ok) {
-    throw new Error(`NBA player stats request failed (${overviewRes.status})`);
-  }
-  const overviewJson = (await overviewRes.json()) as EspnAthleteOverviewPayload;
+
   const stats = parseEspnNbaPlayerStats(overviewJson, athleteId);
   if (!stats) {
     throw new Error('No Regular Season stats available for this player yet.');
   }
 
-  if (gamelogRes.ok) {
-    const gamelogJson = (await gamelogRes.json()) as EspnGameLogPayload;
+  if (gamelogJson) {
     const recentGames = parseEspnNbaGameLog(gamelogJson, 10);
     stats.recentGames = recentGames;
     if (recentGames.length > 0) {
@@ -772,21 +806,19 @@ export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPro
   const rosters = await Promise.all(
     cleanIds.map(async (teamId) => {
       const players = await fetchNbaRoster(teamId);
-      // Skip players marked Out; sample up to 8 active players per team for fast response
+      // Skip players marked Out; sample up to 6 active players per team and throttle fetches
       return players
         .filter((p) => !(p.injuryStatus ?? '').toLowerCase().includes('out'))
-        .slice(0, 8)
+        .slice(0, 6)
         .map((p) => ({ ...p, teamId }));
     }),
   );
 
   const pool = rosters.flat();
-  const settled = await Promise.allSettled(
-    pool.map(async (p) => {
-      const stats = await fetchNbaPlayerStats(p.id);
-      return buildSuggestionsFromPlayer({ id: p.id, name: p.name, teamId: p.teamId }, stats);
-    }),
-  );
+  const settled = await mapInBatches(pool, 3, 120, async (p) => {
+    const stats = await fetchNbaPlayerStats(p.id);
+    return buildSuggestionsFromPlayer({ id: p.id, name: p.name, teamId: p.teamId }, stats);
+  });
 
   const all: NbaPropSuggestion[] = [];
   for (const r of settled) {
@@ -816,23 +848,20 @@ export async function searchAllFootballTeams(query: string): Promise<GlobalFootb
   const now = Date.now();
   if (!allFootballDirCache || allFootballDirCache.expiresAt <= now) {
     const leagueKeys = Object.keys(ALLOWED_LEAGUES.football);
-    const settled = await Promise.allSettled(
-      leagueKeys.map(async (leagueKey) => {
-        const meta = ALLOWED_LEAGUES.football[leagueKey];
-        const url = `https://site.api.espn.com/apis/v2/sports/${meta.espnSport}/${leagueKey}/standings`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
-        if (!res.ok) return [] as GlobalFootballTeamResult[];
-        const json = (await res.json()) as EspnStandingsPayload;
-        const { teams, leagueAvgScored } = parseEspnStandings(json, 'football');
-        const avg = leagueAvgScored ?? 1.35;
-        return teams.map((t) => ({
-          ...t,
-          league: leagueKey,
-          leagueName: meta.label,
-          leagueAvgScored: avg,
-        }));
-      }),
-    );
+    const settled = await mapInBatches(leagueKeys, 4, 150, async (leagueKey) => {
+      const meta = ALLOWED_LEAGUES.football[leagueKey];
+      const json = await fetchEspnJson<EspnStandingsPayload>(
+        `/apis/v2/sports/${meta.espnSport}/${leagueKey}/standings`,
+      );
+      const { teams, leagueAvgScored } = parseEspnStandings(json, 'football');
+      const avg = leagueAvgScored ?? 1.35;
+      return teams.map((t) => ({
+        ...t,
+        league: leagueKey,
+        leagueName: meta.label,
+        leagueAvgScored: avg,
+      }));
+    });
 
     const combined: GlobalFootballTeamResult[] = [];
     for (const r of settled) {
@@ -840,11 +869,13 @@ export async function searchAllFootballTeams(query: string): Promise<GlobalFootb
         combined.push(...r.value);
       }
     }
-    allFootballDirCache = { expiresAt: now + 300_000, teams: combined };
+    if (combined.length > 0) {
+      allFootballDirCache = { expiresAt: now + 900_000, teams: combined };
+    }
   }
 
   // Deduplicate by teamId + league, prioritize prefix matches
-  const matches = allFootballDirCache.teams.filter(
+  const matches = (allFootballDirCache?.teams ?? []).filter(
     (t) =>
       t.name.toLowerCase().includes(q) ||
       t.shortName.toLowerCase().includes(q) ||
