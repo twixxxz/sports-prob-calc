@@ -462,8 +462,20 @@
       <section id="panel-nba-props" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-nba-props">
         <div class="card live-selector-card">
           <div class="card-header">
-            <h2>Live NBA Player Picker</h2>
-            <span id="prop-live-status" class="badge">Select an NBA team...</span>
+            <h2>Live NBA Games &amp; Player Picker</h2>
+            <div class="live-toolbar">
+              <span id="prop-live-status" class="badge">Loading live NBA data...</span>
+              <button id="prop-refresh-live" class="btn ghost small" type="button">Refresh Live</button>
+            </div>
+          </div>
+          <div class="live-matches-wrap" style="margin-top: 0; margin-bottom: 0.85rem;">
+            <span class="section-label inline-label">Live &amp; Today's NBA Games (click to load matchup):</span>
+            <div id="prop-live-matches" class="match-strip"></div>
+          </div>
+          <div id="prop-matchup-switch" class="matchup-switch hidden">
+            <span class="matchup-switch-label">Matchup Rosters:</span>
+            <button id="prop-pick-away" class="chip" type="button"></button>
+            <button id="prop-pick-home" class="chip" type="button"></button>
           </div>
           <div class="prop-picker-grid">
             <label class="field">

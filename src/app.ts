@@ -31,6 +31,9 @@ const liveState: Record<SportKey, { data: LeagueLiveResponse | null; selectedMat
 };
 
 let nbaTeamsCache: LiveTeamStats[] = [];
+let nbaMatchesCache: LiveMatch[] = [];
+let selectedPropMatchId: string | null = null;
+let selectedPropMatch: LiveMatch | null = null;
 let currentNbaPlayerStats: NbaPlayerSeasonStats | null = null;
 let lastPropResult: PlayerPropResult | null = null;
 let builderLegs: BetBuilderLeg[] = [];
@@ -540,19 +543,78 @@ function applyPlayerStatToMarket(): void {
   updateNbaProp();
 }
 
-async function loadNbaPropTeams(): Promise<void> {
+function renderPropMatchStrip(): void {
+  const container = getEl('prop-live-matches');
+  container.innerHTML = '';
+
+  if (nbaMatchesCache.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'match-empty';
+    empty.textContent = 'No live or scheduled NBA games right now — pick any team below.';
+    container.appendChild(empty);
+    return;
+  }
+
+  for (const m of nbaMatchesCache.slice(0, 15)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'match-pill';
+    if (selectedPropMatchId === m.id) {
+      btn.classList.add('active');
+    }
+
+    const scorePart = m.state === 'pre' ? m.shortName : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
+    const stateClass = m.state === 'in' ? 'match-state live' : 'match-state';
+    const stateLabel = m.state === 'in' ? `LIVE • ${m.statusText}` : m.statusText;
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = scorePart;
+
+    const stateSpan = document.createElement('span');
+    stateSpan.className = stateClass;
+    stateSpan.textContent = stateLabel;
+
+    btn.appendChild(labelSpan);
+    btn.appendChild(stateSpan);
+
+    btn.addEventListener('click', () => {
+      selectedPropMatchId = m.id;
+      selectedPropMatch = m;
+      const switchWrap = getEl('prop-matchup-switch');
+      const awayBtn = getEl('prop-pick-away');
+      const homeBtn = getEl('prop-pick-home');
+      awayBtn.textContent = `Away: ${m.awayTeamName}`;
+      homeBtn.textContent = `Home: ${m.homeTeamName}`;
+      awayBtn.classList.remove('active');
+      homeBtn.classList.add('active');
+      switchWrap.classList.remove('hidden');
+
+      getSelect('prop-nba-team').value = m.homeTeamId;
+      void loadNbaRoster(m.homeTeamId);
+      renderPropMatchStrip();
+    });
+
+    container.appendChild(btn);
+  }
+}
+
+async function loadNbaPropTeams(forceRefresh = false): Promise<void> {
   const statusEl = getEl('prop-live-status');
   const errorEl = getEl('prop-live-error');
-  statusEl.textContent = 'Loading NBA teams...';
+  statusEl.textContent = 'Loading live NBA data...';
   errorEl.classList.add('hidden');
 
   try {
-    const res = await fetch('/api/live?sport=basketball&league=nba');
+    const url = `/api/live?sport=basketball&league=nba${forceRefresh ? '&refresh=1' : ''}`;
+    const res = await fetch(url);
     const payload = (await res.json()) as LeagueLiveResponse & { error?: string };
     if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
 
     nbaTeamsCache = payload.teams;
+    nbaMatchesCache = payload.matches;
+
     const teamSel = getSelect('prop-nba-team');
+    const prevTeam = teamSel.value;
     teamSel.innerHTML = '<option value="">Select NBA Team...</option>';
     for (const t of nbaTeamsCache) {
       const opt = document.createElement('option');
@@ -560,10 +622,16 @@ async function loadNbaPropTeams(): Promise<void> {
       opt.textContent = `${t.name} (${t.record})`;
       teamSel.appendChild(opt);
     }
-    statusEl.textContent = `${nbaTeamsCache.length} NBA teams loaded`;
+    if (prevTeam && nbaTeamsCache.some((t) => t.id === prevTeam)) {
+      teamSel.value = prevTeam;
+    }
+
+    renderPropMatchStrip();
+    const timeStr = new Date(payload.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    statusEl.textContent = `${nbaMatchesCache.length} games • ${nbaTeamsCache.length} teams • ${timeStr}`;
   } catch (err) {
-    statusEl.textContent = 'Live NBA teams unavailable';
-    errorEl.textContent = err instanceof Error ? err.message : 'Unable to load NBA teams.';
+    statusEl.textContent = 'Live NBA data unavailable';
+    errorEl.textContent = err instanceof Error ? err.message : 'Unable to load NBA live data.';
     errorEl.classList.remove('hidden');
   }
 }
@@ -885,6 +953,21 @@ document.addEventListener('DOMContentLoaded', () => {
   getEl('fb-refresh-live').addEventListener('click', () => void loadLiveLeague('football', true));
   getEl('bb-refresh-live').addEventListener('click', () => void loadLiveLeague('basketball', true));
 
+  getEl('prop-refresh-live').addEventListener('click', () => void loadNbaPropTeams(true));
+  getEl('prop-pick-away').addEventListener('click', () => {
+    if (!selectedPropMatch) return;
+    getEl('prop-pick-away').classList.add('active');
+    getEl('prop-pick-home').classList.remove('active');
+    getSelect('prop-nba-team').value = selectedPropMatch.awayTeamId;
+    void loadNbaRoster(selectedPropMatch.awayTeamId);
+  });
+  getEl('prop-pick-home').addEventListener('click', () => {
+    if (!selectedPropMatch) return;
+    getEl('prop-pick-home').classList.add('active');
+    getEl('prop-pick-away').classList.remove('active');
+    getSelect('prop-nba-team').value = selectedPropMatch.homeTeamId;
+    void loadNbaRoster(selectedPropMatch.homeTeamId);
+  });
   getSelect('prop-nba-team').addEventListener('change', () => {
     void loadNbaRoster(getSelect('prop-nba-team').value);
   });
