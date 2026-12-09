@@ -10,17 +10,26 @@ export interface LiveTeamStats {
   avgAllowed: number;
 }
 
+export interface LiveMatchOdds {
+  homeDecimal: number | null;
+  drawDecimal: number | null;
+  awayDecimal: number | null;
+  overUnderLine: number | null;
+}
+
 export interface LiveMatch {
   id: string;
   shortName: string;
   statusText: string;
   state: 'pre' | 'in' | 'post';
+  liveMinute: number | null;
   homeTeamId: string;
   homeTeamName: string;
   homeScore: string;
   awayTeamId: string;
   awayTeamName: string;
   awayScore: string;
+  odds: LiveMatchOdds | null;
 }
 
 export interface LeagueLiveResponse {
@@ -116,6 +125,12 @@ interface EspnScoreboardPayload {
       };
     };
     competitions?: Array<{
+      odds?: Array<{
+        overUnder?: number;
+        homeTeamOdds?: { moneyLine?: number };
+        awayTeamOdds?: { moneyLine?: number };
+        drawOdds?: { moneyLine?: number };
+      }>;
       competitors?: Array<{
         homeAway?: string;
         score?: string;
@@ -232,6 +247,27 @@ export function parseEspnStandings(
   return { teams, leagueAvgScored };
 }
 
+function americanToDecimal(ml: number | undefined): number | null {
+  if (typeof ml !== 'number' || !Number.isFinite(ml) || ml === 0) return null;
+  if (ml > 0) return Number((1 + ml / 100).toFixed(2));
+  return Number((1 + 100 / Math.abs(ml)).toFixed(2));
+}
+
+export function parseLiveMinute(statusDetail: string | undefined, state: 'pre' | 'in' | 'post'): number | null {
+  if (state === 'pre') return 0;
+  if (state === 'post') return 90;
+  if (!statusDetail) return null;
+  const upper = statusDetail.toUpperCase();
+  if (upper.includes('HT') || upper.includes('HALF')) return 45;
+  if (upper.includes('FT') || upper.includes('FINAL')) return 90;
+  const m = statusDetail.match(/(\d{1,3})\s*'/);
+  if (m) {
+    const val = Number(m[1]);
+    return Number.isFinite(val) ? Math.min(90, Math.max(0, val)) : null;
+  }
+  return null;
+}
+
 export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[] {
   if (!Array.isArray(payload.events)) return [];
   const matches: LiveMatch[] = [];
@@ -250,18 +286,29 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
 
     const homeTeamName = home.team.displayName ?? home.team.shortDisplayName ?? 'Home';
     const awayTeamName = away.team.displayName ?? away.team.shortDisplayName ?? 'Away';
+    const rawOdds = comp?.odds?.[0];
+    const parsedOdds: LiveMatchOdds | null = rawOdds
+      ? {
+          homeDecimal: americanToDecimal(rawOdds.homeTeamOdds?.moneyLine),
+          drawDecimal: americanToDecimal(rawOdds.drawOdds?.moneyLine),
+          awayDecimal: americanToDecimal(rawOdds.awayTeamOdds?.moneyLine),
+          overUnderLine: typeof rawOdds.overUnder === 'number' ? rawOdds.overUnder : null,
+        }
+      : null;
 
     matches.push({
       id: ev.id,
       shortName: `${homeTeamName} vs ${awayTeamName}`,
       statusText,
       state,
+      liveMinute: parseLiveMinute(ev.status?.type?.shortDetail, state),
       homeTeamId: home.team.id,
       homeTeamName,
       homeScore: home.score ?? '0',
       awayTeamId: away.team.id,
       awayTeamName,
       awayScore: away.score ?? '0',
+      odds: parsedOdds,
     });
   }
 

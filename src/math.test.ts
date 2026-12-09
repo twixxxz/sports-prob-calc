@@ -5,6 +5,7 @@ import {
   computeBasketballModel,
   computeFootballHalves,
   computeFootballPoisson,
+  computeLiveFootballPoisson,
   computePlayerProp,
   estimateFootballLambdas,
   evaluateBetBuilder,
@@ -180,4 +181,14 @@ test('computeFootballHalves and evaluateFootballCorrelatedSlip capture exact 1H/
   });
   assert.ok(posCorr.correlatedProb > posCorr.independentProb);
   assert.ok(posCorr.correlationLift > 0);
+});
+
+test('computeLiveFootballPoisson conditions probabilities on live score and minute', () => {
+  // Home leading 2-0 at 75' should have very high win prob and 100% Over 1.5
+  const live = computeLiveFootballPoisson(1.6, 1.1, 2, 0, 75);
+  assert.ok(live.homeWin > 0.95);
+  assert.equal(live.over15, 1);
+  assert.ok(live.over25 > 0.3 && live.over25 < 0.7);
+  assert.equal(live.topScorelines[0].homeGoals, 2);
+  assert.equal(live.topScorelines[0].awayGoals, 0);
 });

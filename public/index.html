@@ -260,13 +260,23 @@
             <!-- 1XBET-STYLE MARKET BOARD (FT / 1H / 2H / HT-FT) -->
             <div class="card">
               <div class="card-header">
-                <h2>1xBet-Style Markets (Click to Add to Correlated Slip)</h2>
-                <div class="mode-toggle" role="tablist" aria-label="Football market period">
-                  <button id="fb-mkt-ft" class="chip active" type="button" aria-selected="true">Full Time</button>
-                  <button id="fb-mkt-1h" class="chip" type="button" aria-selected="false">1st Half</button>
-                  <button id="fb-mkt-2h" class="chip" type="button" aria-selected="false">2nd Half</button>
-                  <button id="fb-mkt-htft" class="chip" type="button" aria-selected="false">HT / FT</button>
+                <h2>1xBet-Style Live Markets (Click to Add to Correlated Slip)</h2>
+                <div class="live-toolbar">
+                  <button id="fb-auto-refresh" class="chip" type="button" aria-pressed="false">Auto-Refresh 30s: OFF</button>
+                  <div class="mode-toggle" role="tablist" aria-label="Football market period">
+                    <button id="fb-mkt-ft" class="chip active" type="button" aria-selected="true">Full Time</button>
+                    <button id="fb-mkt-1h" class="chip" type="button" aria-selected="false">1st Half</button>
+                    <button id="fb-mkt-2h" class="chip" type="button" aria-selected="false">2nd Half</button>
+                    <button id="fb-mkt-htft" class="chip" type="button" aria-selected="false">HT / FT</button>
+                  </div>
                 </div>
+              </div>
+              <div id="fb-live-match-banner" class="live-match-banner hidden">
+                <div class="live-match-teams">
+                  <strong id="fb-banner-teams">—</strong>
+                  <span id="fb-banner-score" class="live-score-pill hidden">0 – 0</span>
+                </div>
+                <span id="fb-banner-clock" class="match-state">—</span>
               </div>
               <div id="fb-market-board" class="market-board"></div>
               <div id="fb-half-scorelines-wrap" class="hidden" style="margin-top: 0.85rem;">

@@ -329,6 +329,93 @@ export function computeFootballPoisson(
   };
 }
 
+/**
+ * Live in-play Football Poisson model conditioned on current score and elapsed minute (0..90).
+ */
+export function computeLiveFootballPoisson(
+  preMatchLambdaHome: number,
+  preMatchLambdaAway: number,
+  liveHomeScore: number,
+  liveAwayScore: number,
+  minute: number,
+  maxRemGoals = 8,
+): FootballModelResult & {
+  remainingLambdaHome: number;
+  remainingLambdaAway: number;
+  over15: number;
+  over35: number;
+  doubleChance: { homeOrDraw: number; homeOrAway: number; drawOrAway: number };
+} {
+  const clampedMin = Math.max(0, Math.min(90, minute));
+  const remainingFraction = clampedMin >= 90 ? 0 : Math.max(0.02, (90 - clampedMin) / 90);
+  const remH = preMatchLambdaHome * remainingFraction;
+  const remA = preMatchLambdaAway * remainingFraction;
+
+  const hp = Array.from({ length: maxRemGoals + 1 }, (_, g) => poissonPmf(g, remH));
+  const ap = Array.from({ length: maxRemGoals + 1 }, (_, g) => poissonPmf(g, remA));
+
+  let homeWin = 0;
+  let draw = 0;
+  let awayWin = 0;
+  let over15 = 0;
+  let over25 = 0;
+  let over35 = 0;
+  let bttsYes = 0;
+  let totalMass = 0;
+  const scorelines: ScorelineProb[] = [];
+
+  for (let dh = 0; dh <= maxRemGoals; dh++) {
+    for (let da = 0; da <= maxRemGoals; da++) {
+      const p = hp[dh] * ap[da];
+      totalMass += p;
+      const fh = liveHomeScore + dh;
+      const fa = liveAwayScore + da;
+      if (fh > fa) homeWin += p;
+      else if (fh === fa) draw += p;
+      else awayWin += p;
+
+      if (fh + fa >= 2) over15 += p;
+      if (fh + fa >= 3) over25 += p;
+      if (fh + fa >= 4) over35 += p;
+      if (fh >= 1 && fa >= 1) bttsYes += p;
+      scorelines.push({ homeGoals: fh, awayGoals: fa, probability: p });
+    }
+  }
+
+  const norm = totalMass > 0 ? totalMass : 1;
+  homeWin /= norm;
+  draw /= norm;
+  awayWin /= norm;
+  over15 /= norm;
+  over25 /= norm;
+  over35 /= norm;
+  bttsYes /= norm;
+
+  scorelines.sort((a, b) => b.probability - a.probability);
+
+  return {
+    lambdaHome: preMatchLambdaHome,
+    lambdaAway: preMatchLambdaAway,
+    remainingLambdaHome: remH,
+    remainingLambdaAway: remA,
+    homeWin,
+    draw,
+    awayWin,
+    over15,
+    over25,
+    under25: Math.max(0, 1 - over25),
+    over35,
+    bttsYes,
+    bttsNo: Math.max(0, 1 - bttsYes),
+    doubleChance: {
+      homeOrDraw: homeWin + draw,
+      homeOrAway: homeWin + awayWin,
+      drawOrAway: draw + awayWin,
+    },
+    topScorelines: scorelines.slice(0, 6).map((s) => ({ ...s, probability: s.probability / norm })),
+  };
+}
+
 function computeSingleHalfPoisson(lambdaHome: number, lambdaAway: number, maxGoals = 6): FootballHalfSummary {
   const hp: number[] = [];
   const ap: number[] = [];
