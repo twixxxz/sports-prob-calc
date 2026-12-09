@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseEspnScoreboard, parseEspnStandings } from './liveData.js';
+import {
+  parseEspnNbaPlayerStats,
+  parseEspnNbaRoster,
+  parseEspnScoreboard,
+  parseEspnStandings,
+} from './liveData.js';
 
 test('parseEspnStandings parses football goals per game and league average', () => {
   const payload = {
@@ -99,4 +104,42 @@ test('parseEspnScoreboard extracts live and scheduled matches', () => {
   assert.equal(matches[0].awayTeamId, '18');
   assert.equal(matches[0].homeScore, '82');
   assert.equal(matches[0].awayScore, '88');
+});
+
+test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster and season averages', () => {
+  const roster = parseEspnNbaRoster({
+    athletes: [
+      { id: '2', displayName: 'Jaylen Brown', position: { abbreviation: 'SG' }, jersey: '7' },
+      {
+        id: '1',
+        displayName: 'Derrick White',
+        position: { abbreviation: 'PG' },
+        jersey: '9',
+        injuries: [{ status: 'Day-To-Day' }],
+      },
+    ],
+  });
+  assert.equal(roster.length, 2);
+  assert.equal(roster[0].name, 'Derrick White');
+  assert.equal(roster[0].injuryStatus, 'Day-To-Day');
+
+  const stats = parseEspnNbaPlayerStats(
+    {
+      statistics: {
+        labels: ['GP', 'MIN', 'FG%', '3P%', 'REB', 'AST', 'STL', 'BLK', 'PTS'],
+        splits: [
+          {
+            displayName: 'Regular Season',
+            stats: ['22', '34.8', '47.5', '38.1', '7.2', '6.7', '1.0', '0.7', '26.3'],
+          },
+        ],
+      },
+    },
+    '4065648',
+  );
+  assert.ok(stats !== null);
+  assert.equal(stats.pts, 26.3);
+  assert.equal(stats.pra, 40.2);
+  assert.equal(stats.pr, 33.5);
+  assert.equal(stats.pa, 33.0);
 });

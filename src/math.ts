@@ -42,6 +42,36 @@ export interface BasketballModelResult {
   underTotal: number;
 }
 
+export type NbaPropMarket = 'pts' | 'reb' | 'ast' | 'pra' | 'pr' | 'pa' | 'threes';
+
+export interface PlayerPropResult {
+  projectedMean: number;
+  stdDev: number;
+  overProb: number;
+  underProb: number;
+  fairOddsOver: number | null;
+  fairOddsUnder: number | null;
+}
+
+export interface BetBuilderLeg {
+  id: string;
+  label: string;
+  modelProb: number;
+  singleOdds: number | null;
+}
+
+export interface BetBuilderResult {
+  legCount: number;
+  independentProb: number;
+  adjustedProb: number;
+  fairCombinedOdds: number | null;
+  impliedProb: number | null;
+  edge: number | null;
+  ev: number | null;
+  kellyFraction: number | null;
+  suggestedStake: number | null;
+}
+
 /**
  * Convert decimal odds (> 1.0) to raw implied probability in [0, 1].
  */
@@ -314,4 +344,131 @@ export function evaluateMarketGroup(
   });
 
   return { overround, rows };
+}
+
+/**
+ * Default empirical NBA single-game standard deviation by stat type.
+ */
+export function defaultNbaPropStdDev(market: NbaPropMarket, projectedMean: number): number {
+  const mean = Math.max(0.5, projectedMean);
+  switch (market) {
+    case 'pts':
+      return Number(Math.max(3.5, mean * 0.32).toFixed(2));
+    case 'reb':
+      return Number(Math.max(1.8, mean * 0.42).toFixed(2));
+    case 'ast':
+      return Number(Math.max(1.5, mean * 0.45).toFixed(2));
+    case 'pra':
+      return Number(Math.max(4.5, mean * 0.28).toFixed(2));
+    case 'pr':
+      return Number(Math.max(4.0, mean * 0.3).toFixed(2));
+    case 'pa':
+      return Number(Math.max(4.0, mean * 0.3).toFixed(2));
+    case 'threes':
+      return Number(Math.sqrt(mean).toFixed(2));
+  }
+}
+
+/**
+ * Compute Over/Under probabilities for an NBA player prop.
+ * Uses Poisson for 3PM (discrete low counts) and Normal approximation for PTS/REB/AST/combos.
+ */
+export function computePlayerProp(params: {
+  market: NbaPropMarket;
+  seasonAvg: number;
+  line: number;
+  seasonMinutes?: number | null;
+  expectedMinutes?: number | null;
+  stdDev?: number | null;
+}): PlayerPropResult {
+  const minutesFactor =
+    params.seasonMinutes && params.seasonMinutes > 0 && params.expectedMinutes && params.expectedMinutes > 0
+      ? Math.max(0.25, Math.min(1.8, params.expectedMinutes / params.seasonMinutes))
+      : 1;
+
+  const projectedMean = Math.max(0.05, params.seasonAvg * minutesFactor);
+  const stdDev =
+    params.stdDev && params.stdDev > 0 ? params.stdDev : defaultNbaPropStdDev(params.market, projectedMean);
+
+  let overProb: number;
+  if (params.market === 'threes') {
+    // P(X > line) = 1 - P(X <= floor(line))
+    const cutoff = Math.floor(params.line);
+    let underOrEqual = 0;
+    for (let k = 0; k <= Math.max(0, cutoff); k++) {
+      underOrEqual += poissonPmf(k, projectedMean);
+    }
+    overProb = cutoff < 0 ? 1 : Math.max(0.001, Math.min(0.999, 1 - underOrEqual));
+  } else {
+    overProb = Math.max(0.001, Math.min(0.999, 1 - normalCdf((params.line - projectedMean) / Math.max(0.5, stdDev))));
+  }
+
+  const underProb = Math.max(0.001, Math.min(0.999, 1 - overProb));
+
+  return {
+    projectedMean,
+    stdDev,
+    overProb,
+    underProb,
+    fairOddsOver: overProb > 0 ? 1 / overProb : null,
+    fairOddsUnder: underProb > 0 ? 1 / underProb : null,
+  };
+}
+
+/**
+ * Evaluate a multi-leg NBA Bet Builder / Same-Game Parlay slip.
+ * correlationAdjust is a relative multiplier tweak (e.g., 0 = independent, +0.05 = +5% correlated boost, -0.05 = -5%).
+ */
+export function evaluateBetBuilder(params: {
+  legs: BetBuilderLeg[];
+  offeredOdds: number | null;
+  bankroll: number;
+  kellyMultiplier: number;
+  correlationAdjust?: number;
+}): BetBuilderResult {
+  if (params.legs.length === 0) {
+    return {
+      legCount: 0,
+      independentProb: 0,
+      adjustedProb: 0,
+      fairCombinedOdds: null,
+      impliedProb: params.offeredOdds ? impliedProbability(params.offeredOdds) : null,
+      edge: null,
+      ev: null,
+      kellyFraction: null,
+      suggestedStake: null,
+    };
+  }
+
+  let independentProb = 1;
+  for (const leg of params.legs) {
+    independentProb *= Math.max(0.001, Math.min(0.999, leg.modelProb));
+  }
+
+  const corr = Number.isFinite(params.correlationAdjust) ? (params.correlationAdjust as number) : 0;
+  const adjustedProb =
+    params.legs.length > 1
+      ? Math.max(0.0005, Math.min(0.999, independentProb * (1 + corr)))
+      : independentProb;
+
+  const fairCombinedOdds = adjustedProb > 0 ? 1 / adjustedProb : null;
+  const imp = params.offeredOdds !== null ? impliedProbability(params.offeredOdds) : null;
+  const ev = params.offeredOdds !== null ? expectedValue(adjustedProb, params.offeredOdds) : null;
+  const edge = imp !== null ? adjustedProb - imp : null;
+  const kelly =
+    params.offeredOdds !== null ? kellyStakeFraction(adjustedProb, params.offeredOdds, params.kellyMultiplier) : null;
+  const safeBankroll = Number.isFinite(params.bankroll) && params.bankroll > 0 ? params.bankroll : 0;
+  const suggestedStake = kelly !== null && safeBankroll > 0 ? kelly * safeBankroll : null;
+
+  return {
+    legCount: params.legs.length,
+    independentProb,
+    adjustedProb,
+    fairCombinedOdds,
+    impliedProb: imp,
+    edge,
+    ev,
+    kellyFraction: kelly,
+    suggestedStake,
+  };
 }

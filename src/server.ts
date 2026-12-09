@@ -2,7 +2,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED_LEAGUES, fetchLeagueLiveData, type SportKey } from './liveData.js';
+import {
+  ALLOWED_LEAGUES,
+  fetchLeagueLiveData,
+  fetchNbaPlayerStats,
+  fetchNbaRoster,
+  type SportKey,
+} from './liveData.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,6 +65,38 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, data);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch live sports data.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/nba/roster') {
+    const teamId = parsedUrl.searchParams.get('teamId') ?? '';
+    if (!/^\d+$/.test(teamId)) {
+      sendJson(res, 400, { error: 'Invalid teamId parameter.' });
+      return;
+    }
+    try {
+      const players = await fetchNbaRoster(teamId);
+      sendJson(res, 200, { teamId, players });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch NBA roster.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/nba/player') {
+    const athleteId = parsedUrl.searchParams.get('athleteId') ?? '';
+    if (!/^\d+$/.test(athleteId)) {
+      sendJson(res, 400, { error: 'Invalid athleteId parameter.' });
+      return;
+    }
+    try {
+      const stats = await fetchNbaPlayerStats(athleteId);
+      sendJson(res, 200, stats);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch NBA player stats.';
       sendJson(res, 502, { error: message });
     }
     return;

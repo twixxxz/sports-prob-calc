@@ -299,3 +299,156 @@ export async function fetchLeagueLiveData(
   cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, data });
   return data;
 }
+
+export interface NbaRosterPlayer {
+  id: string;
+  name: string;
+  position: string;
+  jersey: string;
+  injuryStatus: string | null;
+}
+
+export interface NbaPlayerSeasonStats {
+  athleteId: string;
+  gp: number;
+  min: number;
+  pts: number;
+  reb: number;
+  ast: number;
+  stl: number;
+  blk: number;
+  fgPct: number;
+  threePct: number;
+  pra: number;
+  pr: number;
+  pa: number;
+}
+
+interface EspnRosterPayload {
+  athletes?: Array<{
+    id?: string;
+    displayName?: string;
+    jersey?: string;
+    position?: { abbreviation?: string };
+    injuries?: Array<{ status?: string }>;
+  }>;
+}
+
+interface EspnAthleteOverviewPayload {
+  statistics?: {
+    labels?: string[];
+    splits?: Array<{
+      displayName?: string;
+      stats?: string[];
+    }>;
+  };
+}
+
+export function parseEspnNbaRoster(payload: EspnRosterPayload): NbaRosterPlayer[] {
+  if (!Array.isArray(payload.athletes)) return [];
+  const players: NbaRosterPlayer[] = [];
+  for (const a of payload.athletes) {
+    if (!a.id || !a.displayName) continue;
+    const injuryStatus = a.injuries?.[0]?.status ?? null;
+    players.push({
+      id: String(a.id),
+      name: a.displayName,
+      position: a.position?.abbreviation ?? '',
+      jersey: a.jersey ?? '',
+      injuryStatus,
+    });
+  }
+  return players.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function parseEspnNbaPlayerStats(
+  payload: EspnAthleteOverviewPayload,
+  athleteId: string,
+): NbaPlayerSeasonStats | null {
+  const labels = payload.statistics?.labels;
+  const split =
+    payload.statistics?.splits?.find((s) => s.displayName?.toLowerCase().includes('regular')) ??
+    payload.statistics?.splits?.[0];
+  if (!Array.isArray(labels) || !Array.isArray(split?.stats)) return null;
+
+  const getNum = (label: string): number => {
+    const idx = labels.indexOf(label);
+    if (idx < 0) return 0;
+    const val = Number(split.stats?.[idx]);
+    return Number.isFinite(val) ? val : 0;
+  };
+
+  const gp = getNum('GP');
+  const min = getNum('MIN');
+  const pts = getNum('PTS');
+  const reb = getNum('REB');
+  const ast = getNum('AST');
+  const stl = getNum('STL');
+  const blk = getNum('BLK');
+  const fgPct = getNum('FG%');
+  const threePct = getNum('3P%');
+
+  return {
+    athleteId,
+    gp,
+    min,
+    pts,
+    reb,
+    ast,
+    stl,
+    blk,
+    fgPct,
+    threePct,
+    pra: Number((pts + reb + ast).toFixed(1)),
+    pr: Number((pts + reb).toFixed(1)),
+    pa: Number((pts + ast).toFixed(1)),
+  };
+}
+
+const rosterCache = new Map<string, { expiresAt: number; players: NbaRosterPlayer[] }>();
+const playerCache = new Map<string, { expiresAt: number; stats: NbaPlayerSeasonStats }>();
+
+export async function fetchNbaRoster(teamId: string): Promise<NbaRosterPlayer[]> {
+  if (!/^\d+$/.test(teamId)) {
+    throw new Error('Invalid NBA teamId.');
+  }
+  const now = Date.now();
+  const cached = rosterCache.get(teamId);
+  if (cached && cached.expiresAt > now) {
+    return cached.players;
+  }
+
+  const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${teamId}/roster`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) {
+    throw new Error(`NBA roster request failed (${res.status})`);
+  }
+  const json = (await res.json()) as EspnRosterPayload;
+  const players = parseEspnNbaRoster(json);
+  rosterCache.set(teamId, { expiresAt: now + 600_000, players });
+  return players;
+}
+
+export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerSeasonStats> {
+  if (!/^\d+$/.test(athleteId)) {
+    throw new Error('Invalid NBA athleteId.');
+  }
+  const now = Date.now();
+  const cached = playerCache.get(athleteId);
+  if (cached && cached.expiresAt > now) {
+    return cached.stats;
+  }
+
+  const url = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/overview`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) {
+    throw new Error(`NBA player stats request failed (${res.status})`);
+  }
+  const json = (await res.json()) as EspnAthleteOverviewPayload;
+  const stats = parseEspnNbaPlayerStats(json, athleteId);
+  if (!stats) {
+    throw new Error('No Regular Season stats available for this player yet.');
+  }
+  playerCache.set(athleteId, { expiresAt: now + 300_000, stats });
+  return stats;
+}

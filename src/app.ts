@@ -1,21 +1,39 @@
 import {
   computeBasketballModel,
   computeFootballPoisson,
+  computePlayerProp,
   estimateFootballLambdas,
+  evaluateBetBuilder,
   evaluateMarketGroup,
+  type BetBuilderLeg,
   type MarketEvaluation,
+  type NbaPropMarket,
+  type PlayerPropResult,
 } from './math.js';
-import type { LeagueLiveResponse, LiveMatch, LiveTeamStats, SportKey } from './liveData.js';
+import type {
+  LeagueLiveResponse,
+  LiveMatch,
+  LiveTeamStats,
+  NbaPlayerSeasonStats,
+  NbaRosterPlayer,
+  SportKey,
+} from './liveData.js';
 
+type ActiveTab = SportKey | 'nba-props';
 type FootballMode = 'avg' | 'xg';
 
-let activeSport: SportKey = 'football';
+let activeTab: ActiveTab = 'football';
 let footballMode: FootballMode = 'avg';
 
 const liveState: Record<SportKey, { data: LeagueLiveResponse | null; selectedMatchId: string | null }> = {
   football: { data: null, selectedMatchId: null },
   basketball: { data: null, selectedMatchId: null },
 };
+
+let nbaTeamsCache: LiveTeamStats[] = [];
+let currentNbaPlayerStats: NbaPlayerSeasonStats | null = null;
+let lastPropResult: PlayerPropResult | null = null;
+let builderLegs: BetBuilderLeg[] = [];
 
 function getInput(id: string): HTMLInputElement {
   const el = document.getElementById(id);
@@ -458,26 +476,326 @@ function updateBasketball(): void {
 }
 
 function updateActive(): void {
-  if (activeSport === 'football') {
+  if (activeTab === 'football') {
     updateFootball();
-  } else {
+  } else if (activeTab === 'basketball') {
     updateBasketball();
+  } else {
+    updateNbaProp();
+    updateBetBuilder();
   }
 }
 
-function switchTab(sport: SportKey): void {
-  activeSport = sport;
-  const isFb = sport === 'football';
-  getEl('tab-football').classList.toggle('active', isFb);
-  getEl('tab-football').setAttribute('aria-selected', String(isFb));
-  getEl('tab-basketball').classList.toggle('active', !isFb);
-  getEl('tab-basketball').setAttribute('aria-selected', String(!isFb));
-  getEl('panel-football').classList.toggle('hidden', !isFb);
-  getEl('panel-basketball').classList.toggle('hidden', isFb);
-  updateActive();
-  if (!liveState[sport].data) {
-    void loadLiveLeague(sport);
+function switchTab(tab: ActiveTab): void {
+  activeTab = tab;
+  const tabs: Array<{ key: ActiveTab; btnId: string; panelId: string }> = [
+    { key: 'football', btnId: 'tab-football', panelId: 'panel-football' },
+    { key: 'basketball', btnId: 'tab-basketball', panelId: 'panel-basketball' },
+    { key: 'nba-props', btnId: 'tab-nba-props', panelId: 'panel-nba-props' },
+  ];
+  for (const t of tabs) {
+    const isActive = t.key === tab;
+    getEl(t.btnId).classList.toggle('active', isActive);
+    getEl(t.btnId).setAttribute('aria-selected', String(isActive));
+    getEl(t.panelId).classList.toggle('hidden', !isActive);
   }
+  updateActive();
+  if (tab === 'football' || tab === 'basketball') {
+    if (!liveState[tab].data) {
+      void loadLiveLeague(tab);
+    }
+  } else if (tab === 'nba-props' && nbaTeamsCache.length === 0) {
+    void loadNbaPropTeams();
+  }
+}
+
+const PROP_MARKET_LABELS: Record<NbaPropMarket, string> = {
+  pts: 'PTS',
+  reb: 'REB',
+  ast: 'AST',
+  pra: 'PRA',
+  pr: 'PTS+REB',
+  pa: 'PTS+AST',
+  threes: '3PM',
+};
+
+function applyPlayerStatToMarket(): void {
+  if (!currentNbaPlayerStats) return;
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  const s = currentNbaPlayerStats;
+  let avg = s.pts;
+  if (market === 'reb') avg = s.reb;
+  else if (market === 'ast') avg = s.ast;
+  else if (market === 'pra') avg = s.pra;
+  else if (market === 'pr') avg = s.pr;
+  else if (market === 'pa') avg = s.pa;
+  else if (market === 'threes') avg = Number(Math.max(0.5, (s.pts * (s.threePct / 100)) / 4.2).toFixed(1));
+
+  getInput('prop-season-avg').value = avg.toFixed(1);
+  getInput('prop-line').value = (Math.floor(avg) + 0.5).toFixed(1);
+  if (s.min > 0) {
+    getInput('prop-season-min').value = s.min.toFixed(1);
+    getInput('prop-expected-min').value = s.min.toFixed(1);
+  }
+  updateNbaProp();
+}
+
+async function loadNbaPropTeams(): Promise<void> {
+  const statusEl = getEl('prop-live-status');
+  const errorEl = getEl('prop-live-error');
+  statusEl.textContent = 'Loading NBA teams...';
+  errorEl.classList.add('hidden');
+
+  try {
+    const res = await fetch('/api/live?sport=basketball&league=nba');
+    const payload = (await res.json()) as LeagueLiveResponse & { error?: string };
+    if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+
+    nbaTeamsCache = payload.teams;
+    const teamSel = getSelect('prop-nba-team');
+    teamSel.innerHTML = '<option value="">Select NBA Team...</option>';
+    for (const t of nbaTeamsCache) {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `${t.name} (${t.record})`;
+      teamSel.appendChild(opt);
+    }
+    statusEl.textContent = `${nbaTeamsCache.length} NBA teams loaded`;
+  } catch (err) {
+    statusEl.textContent = 'Live NBA teams unavailable';
+    errorEl.textContent = err instanceof Error ? err.message : 'Unable to load NBA teams.';
+    errorEl.classList.remove('hidden');
+  }
+}
+
+async function loadNbaRoster(teamId: string): Promise<void> {
+  const playerSel = getSelect('prop-nba-player');
+  const statusEl = getEl('prop-live-status');
+  const errorEl = getEl('prop-live-error');
+  errorEl.classList.add('hidden');
+  getEl('prop-player-stats-strip').classList.add('hidden');
+  currentNbaPlayerStats = null;
+
+  if (!teamId) {
+    playerSel.disabled = true;
+    playerSel.innerHTML = '<option value="">Select Team first...</option>';
+    return;
+  }
+
+  playerSel.disabled = true;
+  playerSel.innerHTML = '<option value="">Loading roster...</option>';
+  statusEl.textContent = 'Loading roster...';
+
+  try {
+    const res = await fetch(`/api/nba/roster?teamId=${encodeURIComponent(teamId)}`);
+    const payload = (await res.json()) as { players?: NbaRosterPlayer[]; error?: string };
+    if (!res.ok || !payload.players) throw new Error(payload.error || `Request failed (${res.status})`);
+
+    playerSel.innerHTML = '<option value="">Select Active Player...</option>';
+    for (const p of payload.players) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      const inj = p.injuryStatus ? ` [${p.injuryStatus}]` : '';
+      const pos = p.position ? ` (${p.position})` : '';
+      opt.textContent = `${p.name}${pos}${inj}`;
+      opt.dataset.playerName = p.name;
+      playerSel.appendChild(opt);
+    }
+    playerSel.disabled = false;
+    statusEl.textContent = `${payload.players.length} players loaded`;
+  } catch (err) {
+    statusEl.textContent = 'Roster unavailable';
+    errorEl.textContent = err instanceof Error ? err.message : 'Unable to load roster.';
+    errorEl.classList.remove('hidden');
+  }
+}
+
+async function loadNbaPlayer(athleteId: string, playerName: string): Promise<void> {
+  const statusEl = getEl('prop-live-status');
+  const errorEl = getEl('prop-live-error');
+  const stripEl = getEl('prop-player-stats-strip');
+  errorEl.classList.add('hidden');
+
+  if (!athleteId) {
+    stripEl.classList.add('hidden');
+    currentNbaPlayerStats = null;
+    return;
+  }
+
+  getInput('prop-player-name').value = playerName;
+  statusEl.textContent = `Loading ${playerName} stats...`;
+
+  try {
+    const res = await fetch(`/api/nba/player?athleteId=${encodeURIComponent(athleteId)}`);
+    const stats = (await res.json()) as NbaPlayerSeasonStats & { error?: string };
+    if (!res.ok) throw new Error(stats.error || `Request failed (${res.status})`);
+
+    currentNbaPlayerStats = stats;
+    stripEl.innerHTML = `
+      <span class="stat-chip">GP<strong>${stats.gp}</strong></span>
+      <span class="stat-chip">MIN<strong>${stats.min.toFixed(1)}</strong></span>
+      <span class="stat-chip">PTS<strong>${stats.pts.toFixed(1)}</strong></span>
+      <span class="stat-chip">REB<strong>${stats.reb.toFixed(1)}</strong></span>
+      <span class="stat-chip">AST<strong>${stats.ast.toFixed(1)}</strong></span>
+      <span class="stat-chip">PRA<strong>${stats.pra.toFixed(1)}</strong></span>
+      <span class="stat-chip">FG%<strong>${stats.fgPct.toFixed(1)}%</strong></span>
+      <span class="stat-chip">3P%<strong>${stats.threePct.toFixed(1)}%</strong></span>
+    `;
+    stripEl.classList.remove('hidden');
+    statusEl.textContent = `${playerName} • Live season averages`;
+    applyPlayerStatToMarket();
+  } catch (err) {
+    stripEl.classList.add('hidden');
+    statusEl.textContent = 'Player stats unavailable';
+    errorEl.textContent =
+      err instanceof Error
+        ? `${err.message} You can still enter the player's average manually below.`
+        : 'Unable to load player stats.';
+    errorEl.classList.remove('hidden');
+  }
+}
+
+function updateNbaProp(): void {
+  const errorEl = getEl('prop-error');
+  errorEl.classList.add('hidden');
+  errorEl.textContent = '';
+
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  const seasonAvg = readNum('prop-season-avg');
+  const line = readNum('prop-line');
+  const seasonMin = readNum('prop-season-min');
+  const expectedMin = readNum('prop-expected-min');
+  const customStd = readNum('prop-std-dev');
+
+  if (seasonAvg === null || seasonAvg <= 0 || line === null || line < 0) {
+    errorEl.textContent = 'Enter a positive season average and a valid prop line.';
+    errorEl.classList.remove('hidden');
+    lastPropResult = null;
+    return;
+  }
+
+  const res = computePlayerProp({
+    market,
+    seasonAvg,
+    line,
+    seasonMinutes: seasonMin,
+    expectedMinutes: expectedMin,
+    stdDev: customStd,
+  });
+  lastPropResult = res;
+
+  const { bankroll, kellyMultiplier } = getBankrollSettings();
+  const label = PROP_MARKET_LABELS[market];
+  const group = evaluateMarketGroup(
+    [
+      { label: `Over ${line} ${label}`, modelProb: res.overProb, odds: readNum('prop-odds-over') },
+      { label: `Under ${line} ${label}`, modelProb: res.underProb, odds: readNum('prop-odds-under') },
+    ],
+    bankroll,
+    kellyMultiplier,
+  );
+
+  getEl('prop-proj-mean').textContent = `${res.projectedMean.toFixed(1)} (±${res.stdDev.toFixed(1)})`;
+  getEl('prop-ou-summary').textContent = `${fmtPct(res.overProb)} / ${fmtPct(res.underProb)}`;
+  getEl('prop-fair-odds').textContent = `${fmtOdds(res.fairOddsOver)} / ${fmtOdds(res.fairOddsUnder)}`;
+  getEl('prop-overround').textContent =
+    group.overround !== null ? `Margin: ${(group.overround * 100).toFixed(2)}%` : 'Margin: —';
+
+  renderRows(getEl('prop-table-body'), group.rows);
+}
+
+function addCurrentPropToBuilder(side: 'Over' | 'Under'): void {
+  updateNbaProp();
+  if (!lastPropResult) return;
+
+  const playerName = getInput('prop-player-name').value.trim() || 'Player';
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  const line = readNum('prop-line') ?? 0;
+  const singleOdds = side === 'Over' ? readNum('prop-odds-over') : readNum('prop-odds-under');
+  const modelProb = side === 'Over' ? lastPropResult.overProb : lastPropResult.underProb;
+
+  const leg: BetBuilderLeg = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    label: `${playerName} ${side} ${line} ${PROP_MARKET_LABELS[market]}`,
+    modelProb,
+    singleOdds,
+  };
+  builderLegs.push(leg);
+
+  // Auto-suggest combined odds from product of valid single odds
+  if (builderLegs.every((l) => l.singleOdds && l.singleOdds > 1)) {
+    const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds as number), 1);
+    getInput('builder-offered-odds').value = prod.toFixed(2);
+  }
+
+  updateBetBuilder();
+}
+
+function updateBetBuilder(): void {
+  const listEl = getEl('builder-legs-list');
+  listEl.innerHTML = '';
+
+  if (builderLegs.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'match-empty';
+    empty.textContent = 'No legs added yet — pick a player prop on the left and click "+ Add Over" or "+ Add Under".';
+    listEl.appendChild(empty);
+  } else {
+    for (const leg of builderLegs) {
+      const row = document.createElement('div');
+      row.className = 'builder-leg';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = leg.label;
+
+      const meta = document.createElement('div');
+      meta.className = 'builder-leg-meta';
+
+      const probSpan = document.createElement('span');
+      probSpan.textContent = `Model ${fmtPct(leg.modelProb)}`;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'builder-remove';
+      removeBtn.textContent = 'Remove';
+      removeBtn.addEventListener('click', () => {
+        builderLegs = builderLegs.filter((l) => l.id !== leg.id);
+        updateBetBuilder();
+      });
+
+      meta.appendChild(probSpan);
+      meta.appendChild(removeBtn);
+      row.appendChild(nameSpan);
+      row.appendChild(meta);
+      listEl.appendChild(row);
+    }
+  }
+
+  const { bankroll, kellyMultiplier } = getBankrollSettings();
+  const offeredOdds = readNum('builder-offered-odds');
+  const correlationAdjust = Number(getSelect('builder-correlation').value) || 0;
+
+  const evalRes = evaluateBetBuilder({
+    legs: builderLegs,
+    offeredOdds,
+    bankroll,
+    kellyMultiplier,
+    correlationAdjust,
+  });
+
+  if (evalRes.legCount === 0) {
+    getEl('builder-model-prob').textContent = '—';
+    getEl('builder-fair-odds').textContent = '—';
+    getEl('builder-ev-stake').textContent = '—';
+    return;
+  }
+
+  getEl('builder-model-prob').textContent = `${fmtPct(evalRes.adjustedProb)} (${evalRes.legCount} ${evalRes.legCount === 1 ? 'leg' : 'legs'})`;
+  getEl('builder-fair-odds').textContent = fmtOdds(evalRes.fairCombinedOdds);
+  const evStakeEl = getEl('builder-ev-stake');
+  evStakeEl.textContent = `${fmtSignedPct(evalRes.ev)} / ${fmtStake(evalRes.suggestedStake)}`;
+  evStakeEl.classList.toggle('pos', evalRes.ev !== null && evalRes.ev > 0);
+  evStakeEl.classList.toggle('neg', evalRes.ev !== null && evalRes.ev < 0);
 }
 
 function switchFootballMode(mode: FootballMode): void {
@@ -493,7 +811,7 @@ function switchFootballMode(mode: FootballMode): void {
 }
 
 function loadSample(): void {
-  if (activeSport === 'football') {
+  if (activeTab === 'football') {
     getInput('fb-home-scored').value = '1.85';
     getInput('fb-home-conceded').value = '0.95';
     getInput('fb-away-scored').value = '1.25';
@@ -508,7 +826,7 @@ function loadSample(): void {
     getInput('fb-odds-u25').value = '2.02';
     getInput('fb-odds-btts-yes').value = '1.92';
     getInput('fb-odds-btts-no').value = '1.90';
-  } else {
+  } else if (activeTab === 'basketball') {
     getInput('bb-home-scored').value = '116.5';
     getInput('bb-home-allowed').value = '110.0';
     getInput('bb-away-scored').value = '112.0';
@@ -524,15 +842,27 @@ function loadSample(): void {
     getInput('bb-total-line').value = '226.5';
     getInput('bb-odds-over').value = '1.92';
     getInput('bb-odds-under').value = '1.90';
+  } else {
+    getInput('prop-player-name').value = 'Sample Star';
+    getSelect('prop-market').value = 'pts';
+    getInput('prop-season-avg').value = '26.5';
+    getInput('prop-line').value = '25.5';
+    getInput('prop-season-min').value = '35.0';
+    getInput('prop-expected-min').value = '36.0';
+    getInput('prop-std-dev').value = '';
+    getInput('prop-odds-over').value = '1.87';
+    getInput('prop-odds-under').value = '1.93';
   }
   updateActive();
 }
 
 function clearOdds(): void {
   const ids =
-    activeSport === 'football'
+    activeTab === 'football'
       ? ['fb-odds-1', 'fb-odds-x', 'fb-odds-2', 'fb-odds-o25', 'fb-odds-u25', 'fb-odds-btts-yes', 'fb-odds-btts-no']
-      : ['bb-odds-home', 'bb-odds-away', 'bb-odds-spread-home', 'bb-odds-spread-away', 'bb-odds-over', 'bb-odds-under'];
+      : activeTab === 'basketball'
+        ? ['bb-odds-home', 'bb-odds-away', 'bb-odds-spread-home', 'bb-odds-spread-away', 'bb-odds-over', 'bb-odds-under']
+        : ['prop-odds-over', 'prop-odds-under', 'builder-offered-odds'];
   for (const id of ids) {
     getInput(id).value = '';
   }
@@ -542,6 +872,7 @@ function clearOdds(): void {
 document.addEventListener('DOMContentLoaded', () => {
   getEl('tab-football').addEventListener('click', () => switchTab('football'));
   getEl('tab-basketball').addEventListener('click', () => switchTab('basketball'));
+  getEl('tab-nba-props').addEventListener('click', () => switchTab('nba-props'));
   getEl('fb-mode-avg').addEventListener('click', () => switchFootballMode('avg'));
   getEl('fb-mode-xg').addEventListener('click', () => switchFootballMode('xg'));
   getEl('btn-sample').addEventListener('click', loadSample);
@@ -553,6 +884,31 @@ document.addEventListener('DOMContentLoaded', () => {
   getInput('bb-team-filter').addEventListener('input', () => applyTeamFilter('basketball'));
   getEl('fb-refresh-live').addEventListener('click', () => void loadLiveLeague('football', true));
   getEl('bb-refresh-live').addEventListener('click', () => void loadLiveLeague('basketball', true));
+
+  getSelect('prop-nba-team').addEventListener('change', () => {
+    void loadNbaRoster(getSelect('prop-nba-team').value);
+  });
+  getSelect('prop-nba-player').addEventListener('change', () => {
+    const sel = getSelect('prop-nba-player');
+    const opt = sel.options[sel.selectedIndex];
+    const name = opt?.dataset.playerName || opt?.textContent || 'Player';
+    void loadNbaPlayer(sel.value, name);
+  });
+  getSelect('prop-market').addEventListener('change', () => {
+    if (currentNbaPlayerStats) {
+      applyPlayerStatToMarket();
+    } else {
+      updateNbaProp();
+    }
+  });
+  getSelect('builder-correlation').addEventListener('change', updateBetBuilder);
+  getEl('btn-add-over').addEventListener('click', () => addCurrentPropToBuilder('Over'));
+  getEl('btn-add-under').addEventListener('click', () => addCurrentPropToBuilder('Under'));
+  getEl('btn-clear-builder').addEventListener('click', () => {
+    builderLegs = [];
+    getInput('builder-offered-odds').value = '';
+    updateBetBuilder();
+  });
 
   getSelect('fb-home-team').addEventListener('change', () => {
     liveState.football.selectedMatchId = null;
@@ -583,5 +939,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   updateFootball();
   updateBasketball();
+  updateNbaProp();
+  updateBetBuilder();
   void loadLiveLeague('football');
 });

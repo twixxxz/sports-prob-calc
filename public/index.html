@@ -35,6 +35,16 @@
             >
               Basketball
             </button>
+            <button
+              id="tab-nba-props"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-nba-props"
+              type="button"
+            >
+              NBA Props &amp; Builder
+            </button>
           </div>
         </div>
       </div>
@@ -442,6 +452,177 @@
                   </thead>
                   <tbody id="bb-table-body"></tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- NBA PLAYER PROPS & BET BUILDER PANEL -->
+      <section id="panel-nba-props" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-nba-props">
+        <div class="card live-selector-card">
+          <div class="card-header">
+            <h2>Live NBA Player Picker</h2>
+            <span id="prop-live-status" class="badge">Select an NBA team...</span>
+          </div>
+          <div class="prop-picker-grid">
+            <label class="field">
+              <span>NBA Team</span>
+              <select id="prop-nba-team">
+                <option value="">Select NBA Team...</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Active Player</span>
+              <select id="prop-nba-player" disabled>
+                <option value="">Select Team first...</option>
+              </select>
+            </label>
+          </div>
+          <div id="prop-player-stats-strip" class="player-stats-strip hidden"></div>
+          <p id="prop-live-error" class="error-msg hidden" role="alert"></p>
+        </div>
+
+        <div class="layout-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Player Prop Inputs</h2>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Player Name</span>
+                <input id="prop-player-name" type="text" value="Sample Star" placeholder="e.g. Jayson Tatum" />
+              </label>
+              <label class="field">
+                <span>Prop Market</span>
+                <select id="prop-market">
+                  <option value="pts" selected>Points (PTS)</option>
+                  <option value="reb">Rebounds (REB)</option>
+                  <option value="ast">Assists (AST)</option>
+                  <option value="pra">PTS + REB + AST (PRA)</option>
+                  <option value="pr">PTS + REB (PR)</option>
+                  <option value="pa">PTS + AST (PA)</option>
+                  <option value="threes">3-Pointers Made (3PM)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Season Average</span>
+                <input id="prop-season-avg" type="number" min="0.1" max="80" step="0.1" value="26.5" />
+              </label>
+              <label class="field">
+                <span>1xBet Prop Line</span>
+                <input id="prop-line" type="number" min="0.5" max="80" step="0.5" value="25.5" />
+              </label>
+              <label class="field">
+                <span>Season Avg Minutes</span>
+                <input id="prop-season-min" type="number" min="1" max="48" step="0.1" value="35.0" />
+              </label>
+              <label class="field">
+                <span>Expected Minutes</span>
+                <input id="prop-expected-min" type="number" min="1" max="48" step="0.5" value="36.0" />
+              </label>
+              <label class="field">
+                <span>Std Dev (blank = auto)</span>
+                <input id="prop-std-dev" type="number" min="0.5" max="30" step="0.1" placeholder="Auto" />
+              </label>
+            </div>
+
+            <h3 class="section-label">1xBet Decimal Odds</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Over Odds</span>
+                <input id="prop-odds-over" type="number" min="1.01" step="0.01" value="1.87" />
+              </label>
+              <label class="field">
+                <span>Under Odds</span>
+                <input id="prop-odds-under" type="number" min="1.01" step="0.01" value="1.93" />
+              </label>
+            </div>
+
+            <div class="prop-actions">
+              <button id="btn-add-over" class="btn secondary" type="button">+ Add Over to Builder</button>
+              <button id="btn-add-under" class="btn ghost" type="button">+ Add Under to Builder</button>
+            </div>
+            <p id="prop-error" class="error-msg hidden" role="alert"></p>
+          </div>
+
+          <div class="results-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>Prop Projection &amp; Value</h2>
+                <span id="prop-overround" class="badge">Margin: —</span>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi">
+                  <span class="kpi-label">Projected Mean</span>
+                  <strong id="prop-proj-mean" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Over / Under Model %</span>
+                  <strong id="prop-ou-summary" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Fair Odds (O / U)</span>
+                  <strong id="prop-fair-odds" class="kpi-value">—</strong>
+                </div>
+              </div>
+              <div class="table-wrap" style="margin-top: 0.75rem;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Market</th>
+                      <th>Odds</th>
+                      <th>Implied</th>
+                      <th>No-Vig</th>
+                      <th>Model</th>
+                      <th>Edge</th>
+                      <th>EV</th>
+                      <th>Stake</th>
+                    </tr>
+                  </thead>
+                  <tbody id="prop-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>NBA Bet Builder Slip</h2>
+                <button id="btn-clear-builder" class="btn ghost small" type="button">Clear Slip</button>
+              </div>
+
+              <div id="builder-legs-list" class="builder-legs-list"></div>
+
+              <div class="form-grid" style="margin-top: 0.85rem;">
+                <label class="field">
+                  <span>1xBet Bet Builder Odds</span>
+                  <input id="builder-offered-odds" type="number" min="1.01" step="0.01" placeholder="e.g. 3.45" />
+                </label>
+                <label class="field">
+                  <span>Same-Game Correlation</span>
+                  <select id="builder-correlation">
+                    <option value="0" selected>Independent (0%)</option>
+                    <option value="0.05">Mild Positive (+5%)</option>
+                    <option value="0.1">Strong Positive (+10%)</option>
+                    <option value="-0.05">Mild Negative (-5%)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="kpi-grid" style="margin-top: 0.85rem;">
+                <div class="kpi">
+                  <span class="kpi-label">Combined Model %</span>
+                  <strong id="builder-model-prob" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Fair Combined Odds</span>
+                  <strong id="builder-fair-odds" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">EV % / Suggested Stake</span>
+                  <strong id="builder-ev-stake" class="kpi-value">—</strong>
+                </div>
               </div>
             </div>
           </div>

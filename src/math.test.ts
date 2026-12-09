@@ -4,7 +4,9 @@ import {
   calculateOverround,
   computeBasketballModel,
   computeFootballPoisson,
+  computePlayerProp,
   estimateFootballLambdas,
+  evaluateBetBuilder,
   evaluateMarketGroup,
   expectedValue,
   impliedProbability,
@@ -96,4 +98,54 @@ test('evaluateMarketGroup computes suggested stake when bankroll and odds are va
   assert.ok(evalResult.rows[0].suggestedStake !== null);
   assert.ok(Math.abs(evalResult.rows[0].suggestedStake - 50) < 1e-9);
   assert.equal(evalResult.rows[1].suggestedStake, 0);
+});
+
+test('computePlayerProp scales by minutes and models Normal & Poisson props', () => {
+  // Exact match of line == mean gives ~50% Over/Under
+  const pts = computePlayerProp({
+    market: 'pts',
+    seasonAvg: 25.0,
+    line: 25.0,
+    seasonMinutes: 35,
+    expectedMinutes: 35,
+  });
+  assert.ok(Math.abs(pts.overProb - 0.5) < 1e-4);
+  assert.ok(Math.abs(pts.overProb + pts.underProb - 1) < 1e-9);
+
+  // Higher expected minutes increases projected mean & Over prob
+  const boosted = computePlayerProp({
+    market: 'pts',
+    seasonAvg: 25.0,
+    line: 25.0,
+    seasonMinutes: 30,
+    expectedMinutes: 36,
+  });
+  assert.ok(boosted.projectedMean > 29.9);
+  assert.ok(boosted.overProb > 0.65);
+
+  // Poisson 3PM prop
+  const threes = computePlayerProp({
+    market: 'threes',
+    seasonAvg: 3.0,
+    line: 2.5,
+  });
+  assert.ok(threes.overProb > 0.5 && threes.overProb < 0.7);
+});
+
+test('evaluateBetBuilder combines legs, applies correlation, and computes EV & Kelly', () => {
+  const res = evaluateBetBuilder({
+    legs: [
+      { id: '1', label: 'Player A Over 24.5 PTS', modelProb: 0.6, singleOdds: 1.85 },
+      { id: '2', label: 'Player B Over 7.5 REB', modelProb: 0.5, singleOdds: 1.9 },
+    ],
+    offeredOdds: 4.0,
+    bankroll: 1000,
+    kellyMultiplier: 0.25,
+    correlationAdjust: 0,
+  });
+  // Independent combined prob = 0.6 * 0.5 = 0.30; at 4.0 odds => EV = +20%
+  assert.equal(res.legCount, 2);
+  assert.ok(Math.abs(res.independentProb - 0.3) < 1e-9);
+  assert.ok(res.ev !== null && Math.abs(res.ev - 0.2) < 1e-9);
+  assert.ok(res.suggestedStake !== null && res.suggestedStake > 0);
 });
