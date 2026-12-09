@@ -34,6 +34,18 @@ let nbaTeamsCache: LiveTeamStats[] = [];
 let nbaMatchesCache: LiveMatch[] = [];
 let selectedPropMatchId: string | null = null;
 let selectedPropMatch: LiveMatch | null = null;
+let currentGameMarketModel: {
+  awayName: string;
+  homeName: string;
+  spreadLine: number;
+  totalLine: number;
+  awayWin: number;
+  homeWin: number;
+  awaySpread: number;
+  homeSpread: number;
+  overTotal: number;
+  underTotal: number;
+} | null = null;
 let currentNbaPlayerStats: NbaPlayerSeasonStats | null = null;
 let lastPropResult: PlayerPropResult | null = null;
 let builderLegs: BetBuilderLeg[] = [];
@@ -549,6 +561,151 @@ function applyPlayerStatToMarket(): void {
   updateNbaProp();
 }
 
+function updatePropGameMarkets(autoSetLines = false): void {
+  const wrap = getEl('prop-game-markets');
+  if (!selectedPropMatch) {
+    wrap.classList.add('hidden');
+    currentGameMarketModel = null;
+    return;
+  }
+
+  const homeTeam = nbaTeamsCache.find((t) => t.id === selectedPropMatch?.homeTeamId);
+  const awayTeam = nbaTeamsCache.find((t) => t.id === selectedPropMatch?.awayTeamId);
+  if (!homeTeam || !awayTeam) {
+    wrap.classList.add('hidden');
+    currentGameMarketModel = null;
+    return;
+  }
+
+  const baseModel = computeBasketballModel({
+    homeScored: homeTeam.avgScored,
+    homeAllowed: homeTeam.avgAllowed,
+    awayScored: awayTeam.avgScored,
+    awayAllowed: awayTeam.avgAllowed,
+    homeCourtAdvantage: 3.0,
+    marginStdDev: 11.5,
+    totalStdDev: 18.0,
+    homeSpreadLine: 0,
+    totalPointsLine: 225.5,
+  });
+
+  if (autoSetLines) {
+    const defaultSpread = -(Math.round(baseModel.expectedMargin * 2) / 2);
+    const defaultTotal = Math.round(baseModel.expectedTotal) + 0.5;
+    getInput('gm-spread-line').value = defaultSpread.toFixed(1);
+    getInput('gm-total-line').value = defaultTotal.toFixed(1);
+  }
+
+  const spreadLine = readNum('gm-spread-line') ?? 0;
+  const totalLine = readNum('gm-total-line') ?? 225.5;
+
+  const model = computeBasketballModel({
+    homeScored: homeTeam.avgScored,
+    homeAllowed: homeTeam.avgAllowed,
+    awayScored: awayTeam.avgScored,
+    awayAllowed: awayTeam.avgAllowed,
+    homeCourtAdvantage: 3.0,
+    marginStdDev: 11.5,
+    totalStdDev: 18.0,
+    homeSpreadLine: spreadLine,
+    totalPointsLine: totalLine,
+  });
+
+  const awayName = awayTeam.shortName || awayTeam.name;
+  const homeName = homeTeam.shortName || homeTeam.name;
+  const homeSpLabel = spreadLine >= 0 ? `+${spreadLine}` : `${spreadLine}`;
+  const awaySpVal = -spreadLine;
+  const awaySpLabel = awaySpVal >= 0 ? `+${awaySpVal}` : `${awaySpVal}`;
+
+  currentGameMarketModel = {
+    awayName,
+    homeName,
+    spreadLine,
+    totalLine,
+    awayWin: model.awayWin,
+    homeWin: model.homeWin,
+    awaySpread: model.awaySpreadCover,
+    homeSpread: model.homeSpreadCover,
+    overTotal: model.overTotal,
+    underTotal: model.underTotal,
+  };
+
+  getEl('btn-gm-away-ml').innerHTML = `${awayName}<span>${fmtPct(model.awayWin)}</span>`;
+  getEl('btn-gm-home-ml').innerHTML = `${homeName}<span>${fmtPct(model.homeWin)}</span>`;
+  getEl('btn-gm-away-sp').innerHTML = `${awayName} ${awaySpLabel}<span>${fmtPct(model.awaySpreadCover)}</span>`;
+  getEl('btn-gm-home-sp').innerHTML = `${homeName} ${homeSpLabel}<span>${fmtPct(model.homeSpreadCover)}</span>`;
+  getEl('btn-gm-over').innerHTML = `Over ${totalLine}<span>${fmtPct(model.overTotal)}</span>`;
+  getEl('btn-gm-under').innerHTML = `Under ${totalLine}<span>${fmtPct(model.underTotal)}</span>`;
+
+  wrap.classList.remove('hidden');
+}
+
+function addGameMarketLeg(label: string, modelProb: number): void {
+  const fairOdds = modelProb > 0 ? Number((1 / modelProb).toFixed(2)) : null;
+  builderLegs.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    label,
+    modelProb,
+    singleOdds: fairOdds,
+  });
+  if (builderLegs.every((l) => l.singleOdds && l.singleOdds > 1)) {
+    const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds as number), 1);
+    getInput('builder-offered-odds').value = prod.toFixed(2);
+  }
+  updateBetBuilder();
+}
+
+function syncPlayerNameDropdown(groups: Array<{ label: string; players: NbaRosterPlayer[] }>): void {
+  const select = getSelect('prop-player-select');
+  select.innerHTML = '';
+
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Pick live player...';
+  select.appendChild(placeholder);
+
+  for (const g of groups) {
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = g.label;
+    for (const p of g.players) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      const inj = p.injuryStatus ? ` [${p.injuryStatus}]` : '';
+      const pos = p.position ? ` (${p.position})` : '';
+      opt.textContent = `${p.name}${pos}${inj}`;
+      opt.dataset.playerName = p.name;
+      optgroup.appendChild(opt);
+    }
+    select.appendChild(optgroup);
+  }
+
+  const customOpt = document.createElement('option');
+  customOpt.value = '__custom__';
+  customOpt.textContent = 'Custom player name...';
+  select.appendChild(customOpt);
+}
+
+async function loadMatchupRosters(match: LiveMatch): Promise<void> {
+  const statusEl = getEl('prop-live-status');
+  statusEl.textContent = `Loading ${match.shortName} rosters...`;
+  try {
+    const [awayRes, homeRes] = await Promise.all([
+      fetch(`/api/nba/roster?teamId=${encodeURIComponent(match.awayTeamId)}`).then((r) => r.json()),
+      fetch(`/api/nba/roster?teamId=${encodeURIComponent(match.homeTeamId)}`).then((r) => r.json()),
+    ]);
+    const awayPlayers: NbaRosterPlayer[] = Array.isArray(awayRes.players) ? awayRes.players : [];
+    const homePlayers: NbaRosterPlayer[] = Array.isArray(homeRes.players) ? homeRes.players : [];
+
+    syncPlayerNameDropdown([
+      { label: `Away: ${match.awayTeamName}`, players: awayPlayers },
+      { label: `Home: ${match.homeTeamName}`, players: homePlayers },
+    ]);
+    statusEl.textContent = `${match.shortName} • ${awayPlayers.length + homePlayers.length} live players ready`;
+  } catch {
+    // Fallback handled by individual team roster load
+  }
+}
+
 function renderPropMatchStrip(): void {
   const container = getEl('prop-live-matches');
   container.innerHTML = '';
@@ -596,7 +753,9 @@ function renderPropMatchStrip(): void {
       switchWrap.classList.remove('hidden');
 
       getSelect('prop-nba-team').value = m.homeTeamId;
+      updatePropGameMarkets(true);
       void loadNbaRoster(m.homeTeamId);
+      void loadMatchupRosters(m);
       renderPropMatchStrip();
     });
 
@@ -682,6 +841,10 @@ async function loadNbaRoster(teamId: string): Promise<void> {
     }
     playerSel.disabled = false;
     statusEl.textContent = `${payload.players.length} players loaded`;
+    if (!selectedPropMatch) {
+      const teamName = nbaTeamsCache.find((t) => t.id === teamId)?.name ?? 'Selected Team';
+      syncPlayerNameDropdown([{ label: teamName, players: payload.players }]);
+    }
   } catch (err) {
     statusEl.textContent = 'Roster unavailable';
     errorEl.textContent = err instanceof Error ? err.message : 'Unable to load roster.';
@@ -986,7 +1149,53 @@ document.addEventListener('DOMContentLoaded', () => {
     const sel = getSelect('prop-nba-player');
     const opt = sel.options[sel.selectedIndex];
     const name = opt?.dataset.playerName || opt?.textContent || 'Player';
+    const propSel = getSelect('prop-player-select');
+    if (Array.from(propSel.options).some((o) => o.value === sel.value)) {
+      propSel.value = sel.value;
+    }
     void loadNbaPlayer(sel.value, name);
+  });
+  getSelect('prop-player-select').addEventListener('change', () => {
+    const sel = getSelect('prop-player-select');
+    const nameInput = getInput('prop-player-name');
+    if (sel.value === '__custom__') {
+      nameInput.classList.remove('hidden');
+      nameInput.focus();
+      return;
+    }
+    if (!sel.value) return;
+    const opt = sel.options[sel.selectedIndex];
+    const name = opt?.dataset.playerName || opt?.textContent || 'Player';
+    nameInput.value = name;
+    void loadNbaPlayer(sel.value, name);
+  });
+  getInput('gm-spread-line').addEventListener('input', () => updatePropGameMarkets(false));
+  getInput('gm-total-line').addEventListener('input', () => updatePropGameMarkets(false));
+  getEl('btn-gm-away-ml').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    addGameMarketLeg(`${currentGameMarketModel.awayName} ML`, currentGameMarketModel.awayWin);
+  });
+  getEl('btn-gm-home-ml').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    addGameMarketLeg(`${currentGameMarketModel.homeName} ML`, currentGameMarketModel.homeWin);
+  });
+  getEl('btn-gm-away-sp').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    const s = -currentGameMarketModel.spreadLine;
+    addGameMarketLeg(`${currentGameMarketModel.awayName} ${s >= 0 ? '+' : ''}${s}`, currentGameMarketModel.awaySpread);
+  });
+  getEl('btn-gm-home-sp').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    const s = currentGameMarketModel.spreadLine;
+    addGameMarketLeg(`${currentGameMarketModel.homeName} ${s >= 0 ? '+' : ''}${s}`, currentGameMarketModel.homeSpread);
+  });
+  getEl('btn-gm-over').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    addGameMarketLeg(`Over ${currentGameMarketModel.totalLine} Pts`, currentGameMarketModel.overTotal);
+  });
+  getEl('btn-gm-under').addEventListener('click', () => {
+    if (!currentGameMarketModel) return;
+    addGameMarketLeg(`Under ${currentGameMarketModel.totalLine} Pts`, currentGameMarketModel.underTotal);
   });
   getSelect('prop-market').addEventListener('change', () => {
     if (currentNbaPlayerStats) {

@@ -477,6 +477,42 @@
             <button id="prop-pick-away" class="chip" type="button"></button>
             <button id="prop-pick-home" class="chip" type="button"></button>
           </div>
+          <div id="prop-game-markets" class="game-markets hidden">
+            <div class="game-markets-header">
+              <span class="section-label inline-label" style="margin: 0;">Quick Game Markets (click to add to Bet Builder):</span>
+              <div class="game-lines-inline">
+                <label class="inline-num">
+                  <span>Home Spread</span>
+                  <input id="gm-spread-line" type="number" step="0.5" value="-4.5" />
+                </label>
+                <label class="inline-num">
+                  <span>Total Pts</span>
+                  <input id="gm-total-line" type="number" min="100" max="320" step="0.5" value="226.5" />
+                </label>
+              </div>
+            </div>
+            <div class="gm-group">
+              <span class="gm-title">Money Line</span>
+              <div class="gm-row">
+                <button id="btn-gm-away-ml" class="gm-btn" type="button"></button>
+                <button id="btn-gm-home-ml" class="gm-btn" type="button"></button>
+              </div>
+            </div>
+            <div class="gm-group">
+              <span class="gm-title">Spread</span>
+              <div class="gm-row">
+                <button id="btn-gm-away-sp" class="gm-btn" type="button"></button>
+                <button id="btn-gm-home-sp" class="gm-btn" type="button"></button>
+              </div>
+            </div>
+            <div class="gm-group">
+              <span class="gm-title">Points</span>
+              <div class="gm-row">
+                <button id="btn-gm-over" class="gm-btn" type="button"></button>
+                <button id="btn-gm-under" class="gm-btn" type="button"></button>
+              </div>
+            </div>
+          </div>
           <div class="prop-picker-grid">
             <label class="field">
               <span>NBA Team</span>
@@ -503,8 +539,11 @@
 
             <div class="form-grid">
               <label class="field">
-                <span>Player Name</span>
-                <input id="prop-player-name" type="text" value="Sample Star" placeholder="e.g. Jayson Tatum" />
+                <span>Live Player Name</span>
+                <select id="prop-player-select">
+                  <option value="__custom__">Custom / Sample Star</option>
+                </select>
+                <input id="prop-player-name" type="text" value="Sample Star" placeholder="Enter custom player..." style="margin-top: 0.35rem;" />
               </label>
               <label class="field">
                 <span>Prop Market</span>
