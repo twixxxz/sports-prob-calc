@@ -6,6 +6,7 @@ import {
   ALLOWED_LEAGUES,
   fetchLeagueLiveData,
   fetchNbaPlayerStats,
+  fetchNbaPropSuggestions,
   fetchNbaRoster,
   searchAllFootballTeams,
   type SportKey,
@@ -98,6 +99,25 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { teamId, players });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch NBA roster.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/nba/suggestions') {
+    const rawIds = (parsedUrl.searchParams.get('teamIds') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s));
+    if (rawIds.length === 0) {
+      sendJson(res, 400, { error: 'Provide at least one numeric teamId in teamIds.' });
+      return;
+    }
+    try {
+      const suggestions = await fetchNbaPropSuggestions(rawIds);
+      sendJson(res, 200, { teamIds: rawIds, suggestions });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to generate NBA prop suggestions.';
       sendJson(res, 502, { error: message });
     }
     return;

@@ -18,7 +18,9 @@ import type {
   LeagueLiveResponse,
   LiveMatch,
   LiveTeamStats,
+  NbaPlayerGameLogEntry,
   NbaPlayerSeasonStats,
+  NbaPropSuggestion,
   NbaRosterPlayer,
   SportKey,
 } from './liveData.js';
@@ -56,6 +58,9 @@ let currentGameMarketModel: {
   underTotal: number;
 } | null = null;
 let currentNbaPlayerStats: NbaPlayerSeasonStats | null = null;
+let propChartWindow: 10 | 5 = 10;
+let propSuggestionsCache: NbaPropSuggestion[] = [];
+let propSortMode: 'edge' | 'hit' | 'l5' = 'edge';
 let lastPropResult: PlayerPropResult | null = null;
 let builderLegs: BetBuilderLeg[] = [];
 
@@ -858,15 +863,306 @@ function applyPlayerStatToMarket(): void {
   else if (market === 'pra') avg = s.pra;
   else if (market === 'pr') avg = s.pr;
   else if (market === 'pa') avg = s.pa;
-  else if (market === 'threes') avg = Number(Math.max(0.5, (s.pts * (s.threePct / 100)) / 4.2).toFixed(1));
+  else if (market === 'threes') avg = s.threesAvg > 0 ? s.threesAvg : Number(Math.max(0.5, (s.pts * (s.threePct / 100)) / 4.2).toFixed(1));
 
   getInput('prop-season-avg').value = avg.toFixed(1);
-  getInput('prop-line').value = (Math.floor(avg) + 0.5).toFixed(1);
+  getInput('prop-line').value = Math.max(0.5, Math.floor(avg) - 0.5).toFixed(1);
   if (s.min > 0) {
     getInput('prop-season-min').value = s.min.toFixed(1);
     getInput('prop-expected-min').value = s.min.toFixed(1);
   }
   updateNbaProp();
+}
+
+function getGameStatForMarket(g: NbaPlayerGameLogEntry, market: NbaPropMarket): number {
+  switch (market) {
+    case 'pts':
+      return g.pts;
+    case 'reb':
+      return g.reb;
+    case 'ast':
+      return g.ast;
+    case 'pra':
+      return g.pra;
+    case 'pr':
+      return g.pr;
+    case 'pa':
+      return g.pa;
+    case 'threes':
+      return g.threes;
+  }
+}
+
+function renderPlayerPropChart(): void {
+  const container = getEl('prop-chart-container');
+  const banner = getEl('prop-hitrate-banner');
+  const titleEl = getEl('prop-chart-title');
+  const subtitleEl = getEl('prop-chart-subtitle');
+
+  const gamesAll = currentNbaPlayerStats?.recentGames ?? [];
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  const line = readNum('prop-line') ?? 0;
+  const playerName = getInput('prop-player-name').value.trim() || 'Player';
+  const mktLabel = PROP_MARKET_LABELS[market];
+
+  if (gamesAll.length === 0) {
+    banner.classList.add('hidden');
+    titleEl.textContent = 'Player Game Log & Hit Rate';
+    subtitleEl.textContent = 'Select a live NBA player to view their L10 bar chart & minutes trend';
+    container.innerHTML =
+      '<span class="match-empty">Pick a live player above (or click "Graph" on any suggested prop below) to render their green/red hit-rate bar chart.</span>';
+    return;
+  }
+
+  const games = propChartWindow === 5 ? gamesAll.slice(-5) : gamesAll.slice(-10);
+  const values = games.map((g) => getGameStatForMarket(g, market));
+  const hits = values.filter((v) => v > line).length;
+  const hitPct = (hits / values.length) * 100;
+  const avgVal = values.reduce((a, b) => a + b, 0) / values.length;
+
+  const last5Vals = gamesAll.slice(-5).map((g) => getGameStatForMarket(g, market));
+  const l5Hits = last5Vals.filter((v) => v > line).length;
+  const l5Pct = last5Vals.length > 0 ? (l5Hits / last5Vals.length) * 100 : 0;
+
+  titleEl.textContent = `${playerName} • ${mktLabel} Line ${line}`;
+  subtitleEl.textContent = `Last ${games.length} games (chronological) • Green = Over ${line}, Red = Under ${line}, Blue line = Minutes`;
+
+  const pctEl = getEl('prop-hitrate-pct');
+  pctEl.textContent = `${hitPct.toFixed(1)}%`;
+  pctEl.style.color = hitPct >= 60 ? '#4ade80' : hitPct >= 50 ? '#fbbf24' : '#f87171';
+  getEl('prop-hitrate-detail').textContent = `(${hits}/${games.length} L${games.length}) • Avg ${avgVal.toFixed(1)} ${mktLabel} • L5: ${l5Pct.toFixed(0)}% (${l5Hits}/${last5Vals.length})`;
+  banner.classList.remove('hidden');
+
+  const W = 640;
+  const H = 225;
+  const padL = 44;
+  const padR = 16;
+  const padT = 26;
+  const padB = 46;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const maxVal = Math.max(line * 1.25, ...values, 1);
+  const maxMin = Math.max(40, ...games.map((g) => g.min));
+  const step = plotW / games.length;
+  const barW = Math.min(38, step * 0.62);
+
+  const yForVal = (v: number): number => padT + plotH - (v / maxVal) * plotH;
+  const yForMin = (m: number): number => padT + plotH * 0.72 - (m / maxMin) * (plotH * 0.62);
+  const lineY = Math.max(padT, Math.min(padT + plotH, yForVal(line)));
+
+  const barsSvg: string[] = [];
+  const minPoints: string[] = [];
+  const minDotsSvg: string[] = [];
+
+  games.forEach((g, idx) => {
+    const v = values[idx];
+    const cx = padL + idx * step + step / 2;
+    const x = cx - barW / 2;
+    const y = yForVal(v);
+    const h = Math.max(4, padT + plotH - y);
+    const fill = v > line ? '#22c55e' : '#ef4444';
+
+    barsSvg.push(`
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" fill-opacity="0.9" />
+      <text x="${cx.toFixed(1)}" y="${Math.max(y + 15, padT + plotH - 6).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">${v}</text>
+      <text x="${cx.toFixed(1)}" y="${(padT + plotH + 16).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="600">${g.opponent}</text>
+      <text x="${cx.toFixed(1)}" y="${(padT + plotH + 30).toFixed(1)}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${g.date}</text>
+    `);
+
+    const my = yForMin(g.min);
+    minPoints.push(`${cx.toFixed(1)},${my.toFixed(1)}`);
+    minDotsSvg.push(`
+      <circle cx="${cx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.2" fill="#0f172a" stroke="#38bdf8" stroke-width="2" />
+      <text x="${cx.toFixed(1)}" y="${(my - 7).toFixed(1)}" text-anchor="middle" fill="#7dd3fc" font-size="9.5">${g.min}'</text>
+    `);
+  });
+
+  container.innerHTML = `
+    <svg class="prop-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${playerName} ${mktLabel} hit rate chart">
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#334155" stroke-width="1" />
+      ${barsSvg.join('')}
+      <line x1="${padL}" y1="${lineY.toFixed(1)}" x2="${W - padR}" y2="${lineY.toFixed(1)}" stroke="#f8fafc" stroke-width="1.5" stroke-dasharray="5,4" />
+      <rect x="4" y="${(lineY - 10).toFixed(1)}" width="36" height="20" rx="4" fill="#f8fafc" />
+      <text x="22" y="${(lineY + 4).toFixed(1)}" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700">${line}</text>
+      <polyline points="${minPoints.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="1.8" />
+      ${minDotsSvg.join('')}
+    </svg>
+  `;
+}
+
+function getSortedSuggestions(): NbaPropSuggestion[] {
+  const copy = propSuggestionsCache.slice();
+  if (propSortMode === 'hit') {
+    copy.sort((a, b) => b.l10HitRate - a.l10HitRate || b.edge - a.edge);
+  } else if (propSortMode === 'l5') {
+    copy.sort((a, b) => b.l5HitRate - a.l5HitRate || b.l10HitRate - a.l10HitRate);
+  } else {
+    copy.sort((a, b) => b.edge - a.edge || b.l10HitRate - a.l10HitRate);
+  }
+  return copy;
+}
+
+function renderPropSuggestions(): void {
+  const listEl = getEl('prop-suggestions-list');
+  const sorted = getSortedSuggestions();
+  listEl.innerHTML = '';
+
+  if (sorted.length === 0) {
+    listEl.innerHTML =
+      '<span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate top 3–4 leg player prop picks.</span>';
+    return;
+  }
+
+  for (const s of sorted.slice(0, 12)) {
+    const row = document.createElement('div');
+    row.className = 'suggestion-row';
+
+    const left = document.createElement('div');
+    const edgeClass = s.edge > 0 ? 'pos' : 'neg';
+    left.innerHTML = `
+      <div><strong>${s.playerName}</strong> — ${s.side} ${s.line} ${s.marketLabel}</div>
+      <div class="suggestion-metrics">
+        <span class="${edgeClass}">Edge ${fmtSignedPct(s.edge)}</span>
+        <span>Hit ${(s.l10HitRate * 100).toFixed(0)}% (${s.l10Hits}/${s.l10Total})</span>
+        <span>L5 ${(s.l5HitRate * 100).toFixed(0)}% (${s.l5Hits}/${s.l5Total})</span>
+        <span>Avg ${s.l10Avg}</span>
+      </div>
+    `;
+
+    const btns = document.createElement('div');
+    btns.className = 'suggestion-btns';
+
+    const graphBtn = document.createElement('button');
+    graphBtn.type = 'button';
+    graphBtn.className = 'btn ghost small';
+    graphBtn.textContent = 'Graph';
+    graphBtn.addEventListener('click', () => {
+      getInput('prop-player-name').value = s.playerName;
+      getSelect('prop-market').value = s.market;
+      getInput('prop-season-avg').value = s.seasonAvg.toFixed(1);
+      getInput('prop-line').value = s.line.toFixed(1);
+      currentNbaPlayerStats = {
+        athleteId: s.athleteId,
+        gp: s.l10Total,
+        min: s.recentGames.reduce((a, g) => a + g.min, 0) / Math.max(1, s.recentGames.length),
+        pts: s.seasonAvg,
+        reb: s.seasonAvg,
+        ast: s.seasonAvg,
+        stl: 0,
+        blk: 0,
+        fgPct: 0,
+        threePct: 0,
+        pra: s.seasonAvg,
+        pr: s.seasonAvg,
+        pa: s.seasonAvg,
+        threesAvg: s.seasonAvg,
+        recentGames: s.recentGames,
+      };
+      updateNbaProp();
+      getEl('prop-chart-title').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn secondary small';
+    addBtn.textContent = '+ Add';
+    addBtn.addEventListener('click', () => {
+      const fairOdds = s.modelProb > 0 ? Number((1 / s.modelProb).toFixed(2)) : 1.9;
+      builderLegs.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        label: `${s.playerName} ${s.side} ${s.line} ${s.marketLabel}`,
+        modelProb: s.modelProb,
+        singleOdds: fairOdds,
+      });
+      if (builderLegs.every((l) => l.singleOdds && l.singleOdds > 1)) {
+        const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds as number), 1);
+        getInput('builder-offered-odds').value = prod.toFixed(2);
+      }
+      updateBetBuilder();
+    });
+
+    btns.appendChild(graphBtn);
+    btns.appendChild(addBtn);
+    row.appendChild(left);
+    row.appendChild(btns);
+    listEl.appendChild(row);
+  }
+}
+
+function loadSuggestedSlip(legCount: 3 | 4): void {
+  const sorted = getSortedSuggestions();
+  if (sorted.length === 0) return;
+
+  // Pick top 3 or 4 legs from distinct players
+  const chosen: NbaPropSuggestion[] = [];
+  const usedPlayers = new Set<string>();
+  for (const s of sorted) {
+    if (usedPlayers.has(s.athleteId)) continue;
+    usedPlayers.add(s.athleteId);
+    chosen.push(s);
+    if (chosen.length >= legCount) break;
+  }
+
+  builderLegs = chosen.map((s) => ({
+    id: `${Date.now()}-${s.athleteId}-${s.market}`,
+    label: `${s.playerName} ${s.side} ${s.line} ${s.marketLabel}`,
+    modelProb: s.modelProb,
+    singleOdds: s.modelProb > 0 ? Number((1 / s.modelProb).toFixed(2)) : 1.9,
+  }));
+
+  const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds ?? 1.9), 1);
+  getInput('builder-offered-odds').value = prod.toFixed(2);
+  updateBetBuilder();
+
+  // Also display the #1 suggested player's graph immediately
+  if (chosen[0]) {
+    const top = chosen[0];
+    getInput('prop-player-name').value = top.playerName;
+    getSelect('prop-market').value = top.market;
+    getInput('prop-season-avg').value = top.seasonAvg.toFixed(1);
+    getInput('prop-line').value = top.line.toFixed(1);
+    currentNbaPlayerStats = {
+      athleteId: top.athleteId,
+      gp: top.l10Total,
+      min: top.recentGames.reduce((a, g) => a + g.min, 0) / Math.max(1, top.recentGames.length),
+      pts: top.seasonAvg,
+      reb: top.seasonAvg,
+      ast: top.seasonAvg,
+      stl: 0,
+      blk: 0,
+      fgPct: 0,
+      threePct: 0,
+      pra: top.seasonAvg,
+      pr: top.seasonAvg,
+      pa: top.seasonAvg,
+      threesAvg: top.seasonAvg,
+      recentGames: top.recentGames,
+    };
+    updateNbaProp();
+  }
+}
+
+async function loadNbaPropSuggestions(teamIds: string[]): Promise<void> {
+  const statusEl = getEl('prop-suggestions-status');
+  const listEl = getEl('prop-suggestions-list');
+  if (teamIds.length === 0) return;
+
+  statusEl.textContent = 'Scanning player L10 logs...';
+  listEl.innerHTML = '<span class="match-empty">Loading live L10/L5 player game logs to rank top props...</span>';
+
+  try {
+    const res = await fetch(`/api/nba/suggestions?teamIds=${encodeURIComponent(teamIds.join(','))}`);
+    const payload = (await res.json()) as { suggestions?: NbaPropSuggestion[]; error?: string };
+    if (!res.ok || !payload.suggestions) throw new Error(payload.error || 'Failed to load suggestions');
+
+    propSuggestionsCache = payload.suggestions;
+    statusEl.textContent = `${propSuggestionsCache.length} ranked props ready`;
+    renderPropSuggestions();
+  } catch (err) {
+    statusEl.textContent = 'Suggestions unavailable';
+    listEl.innerHTML = `<span class="match-empty">Could not load suggestions (${err instanceof Error ? err.message : 'error'}).</span>`;
+  }
 }
 
 function updatePropGameMarkets(autoSetLines = false): void {
@@ -1067,6 +1363,7 @@ function renderPropMatchStrip(): void {
       updatePropGameMarkets(true);
       void loadNbaRoster(m.homeTeamId);
       void loadMatchupRosters(m);
+      void loadNbaPropSuggestions([m.awayTeamId, m.homeTeamId]);
       renderPropMatchStrip();
     });
 
@@ -1255,6 +1552,7 @@ function updateNbaProp(): void {
     group.overround !== null ? `Margin: ${(group.overround * 100).toFixed(2)}%` : 'Margin: —';
 
   renderRows(getEl('prop-table-body'), group.rows);
+  renderPlayerPropChart();
 }
 
 function addCurrentPropToBuilder(side: 'Over' | 'Under'): void {
@@ -1471,8 +1769,38 @@ document.addEventListener('DOMContentLoaded', () => {
     void loadNbaRoster(selectedPropMatch.homeTeamId);
   });
   getSelect('prop-nba-team').addEventListener('change', () => {
-    void loadNbaRoster(getSelect('prop-nba-team').value);
+    const tid = getSelect('prop-nba-team').value;
+    void loadNbaRoster(tid);
+    if (tid) void loadNbaPropSuggestions([tid]);
   });
+  getEl('chart-window-l10').addEventListener('click', () => {
+    propChartWindow = 10;
+    getEl('chart-window-l10').classList.add('active');
+    getEl('chart-window-l10').setAttribute('aria-pressed', 'true');
+    getEl('chart-window-l5').classList.remove('active');
+    getEl('chart-window-l5').setAttribute('aria-pressed', 'false');
+    renderPlayerPropChart();
+  });
+  getEl('chart-window-l5').addEventListener('click', () => {
+    propChartWindow = 5;
+    getEl('chart-window-l5').classList.add('active');
+    getEl('chart-window-l5').setAttribute('aria-pressed', 'true');
+    getEl('chart-window-l10').classList.remove('active');
+    getEl('chart-window-l10').setAttribute('aria-pressed', 'false');
+    renderPlayerPropChart();
+  });
+  const setPropSort = (mode: 'edge' | 'hit' | 'l5'): void => {
+    propSortMode = mode;
+    getEl('sort-prop-edge').classList.toggle('active', mode === 'edge');
+    getEl('sort-prop-hit').classList.toggle('active', mode === 'hit');
+    getEl('sort-prop-l5').classList.toggle('active', mode === 'l5');
+    renderPropSuggestions();
+  };
+  getEl('sort-prop-edge').addEventListener('click', () => setPropSort('edge'));
+  getEl('sort-prop-hit').addEventListener('click', () => setPropSort('hit'));
+  getEl('sort-prop-l5').addEventListener('click', () => setPropSort('l5'));
+  getEl('btn-suggest-3leg').addEventListener('click', () => loadSuggestedSlip(3));
+  getEl('btn-suggest-4leg').addEventListener('click', () => loadSuggestedSlip(4));
   getSelect('prop-nba-player').addEventListener('change', () => {
     const sel = getSelect('prop-nba-player');
     const opt = sel.options[sel.selectedIndex];

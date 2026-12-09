@@ -330,6 +330,20 @@ export interface NbaRosterPlayer {
   injuryStatus: string | null;
 }
 
+export interface NbaPlayerGameLogEntry {
+  eventId: string;
+  date: string;
+  opponent: string;
+  min: number;
+  pts: number;
+  reb: number;
+  ast: number;
+  threes: number;
+  pra: number;
+  pr: number;
+  pa: number;
+}
+
 export interface NbaPlayerSeasonStats {
   athleteId: string;
   gp: number;
@@ -344,6 +358,30 @@ export interface NbaPlayerSeasonStats {
   pra: number;
   pr: number;
   pa: number;
+  threesAvg: number;
+  recentGames: NbaPlayerGameLogEntry[];
+}
+
+export interface NbaPropSuggestion {
+  athleteId: string;
+  playerName: string;
+  teamId: string;
+  market: 'pts' | 'reb' | 'ast' | 'pra' | 'threes';
+  marketLabel: string;
+  side: 'Over' | 'Under';
+  line: number;
+  seasonAvg: number;
+  l10Avg: number;
+  l5Avg: number;
+  l10HitRate: number;
+  l10Hits: number;
+  l10Total: number;
+  l5HitRate: number;
+  l5Hits: number;
+  l5Total: number;
+  modelProb: number;
+  edge: number;
+  recentGames: NbaPlayerGameLogEntry[];
 }
 
 interface EspnRosterPayload {
@@ -364,6 +402,89 @@ interface EspnAthleteOverviewPayload {
       stats?: string[];
     }>;
   };
+}
+
+interface EspnGameLogPayload {
+  labels?: string[];
+  events?: Record<
+    string,
+    {
+      gameDate?: string;
+      opponent?: { abbreviation?: string; displayName?: string };
+    }
+  >;
+  seasonTypes?: Array<{
+    categories?: Array<{
+      events?: Array<{
+        eventId?: string;
+        stats?: string[];
+      }>;
+    }>;
+  }>;
+}
+
+export function parseEspnNbaGameLog(payload: EspnGameLogPayload, limit = 10): NbaPlayerGameLogEntry[] {
+  const labels = payload.labels;
+  const evMap = payload.events ?? {};
+  if (!Array.isArray(labels)) return [];
+
+  const rawEvents: Array<{ eventId?: string; stats?: string[] }> = [];
+  for (const st of payload.seasonTypes ?? []) {
+    for (const cat of st.categories ?? []) {
+      if (Array.isArray(cat.events)) {
+        rawEvents.push(...cat.events);
+      }
+    }
+  }
+
+  const idxOf = (label: string): number => labels.indexOf(label);
+  const iMin = idxOf('MIN');
+  const iPts = idxOf('PTS');
+  const iReb = idxOf('REB');
+  const iAst = idxOf('AST');
+  const i3pt = idxOf('3PT');
+
+  const entries: NbaPlayerGameLogEntry[] = [];
+  for (const ev of rawEvents) {
+    if (!ev.eventId || !Array.isArray(ev.stats)) continue;
+    const min = iMin >= 0 ? Number(ev.stats[iMin]) || 0 : 0;
+    const pts = iPts >= 0 ? Number(ev.stats[iPts]) || 0 : 0;
+    const reb = iReb >= 0 ? Number(ev.stats[iReb]) || 0 : 0;
+    const ast = iAst >= 0 ? Number(ev.stats[iAst]) || 0 : 0;
+    let threes = 0;
+    if (i3pt >= 0 && typeof ev.stats[i3pt] === 'string') {
+      const made = Number(ev.stats[i3pt].split('-')[0]);
+      threes = Number.isFinite(made) ? made : 0;
+    }
+
+    const meta = evMap[ev.eventId];
+    const iso = meta?.gameDate ?? '';
+    let dateLabel = iso.slice(5, 10);
+    if (iso) {
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) {
+        dateLabel = new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit' }).format(d);
+      }
+    }
+
+    entries.push({
+      eventId: ev.eventId,
+      date: dateLabel,
+      opponent: meta?.opponent?.abbreviation ?? 'OPP',
+      min,
+      pts,
+      reb,
+      ast,
+      threes,
+      pra: pts + reb + ast,
+      pr: pts + reb,
+      pa: pts + ast,
+    });
+    if (entries.length >= limit) break;
+  }
+
+  // Return chronological order (oldest -> newest left-to-right for chart)
+  return entries.reverse();
 }
 
 export function parseEspnNbaRoster(payload: EspnRosterPayload): NbaRosterPlayer[] {
@@ -424,6 +545,8 @@ export function parseEspnNbaPlayerStats(
     pra: Number((pts + reb + ast).toFixed(1)),
     pr: Number((pts + reb).toFixed(1)),
     pa: Number((pts + ast).toFixed(1)),
+    threesAvg: 0,
+    recentGames: [],
   };
 }
 
@@ -461,18 +584,174 @@ export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerS
     return cached.stats;
   }
 
-  const url = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/overview`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) {
-    throw new Error(`NBA player stats request failed (${res.status})`);
+  const overviewUrl = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/overview`;
+  const gamelogUrl = `https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${athleteId}/gamelog`;
+  const [overviewRes, gamelogRes] = await Promise.all([
+    fetch(overviewUrl, { signal: AbortSignal.timeout(8000) }),
+    fetch(gamelogUrl, { signal: AbortSignal.timeout(8000) }),
+  ]);
+  if (!overviewRes.ok) {
+    throw new Error(`NBA player stats request failed (${overviewRes.status})`);
   }
-  const json = (await res.json()) as EspnAthleteOverviewPayload;
-  const stats = parseEspnNbaPlayerStats(json, athleteId);
+  const overviewJson = (await overviewRes.json()) as EspnAthleteOverviewPayload;
+  const stats = parseEspnNbaPlayerStats(overviewJson, athleteId);
   if (!stats) {
     throw new Error('No Regular Season stats available for this player yet.');
   }
+
+  if (gamelogRes.ok) {
+    const gamelogJson = (await gamelogRes.json()) as EspnGameLogPayload;
+    const recentGames = parseEspnNbaGameLog(gamelogJson, 10);
+    stats.recentGames = recentGames;
+    if (recentGames.length > 0) {
+      const avg3 = recentGames.reduce((acc, g) => acc + g.threes, 0) / recentGames.length;
+      stats.threesAvg = Number(avg3.toFixed(1));
+    }
+  }
+
   playerCache.set(athleteId, { expiresAt: now + 300_000, stats });
   return stats;
+}
+
+const suggestionsCache = new Map<string, { expiresAt: number; suggestions: NbaPropSuggestion[] }>();
+
+export function buildSuggestionsFromPlayer(
+  player: { id: string; name: string; teamId: string },
+  stats: NbaPlayerSeasonStats,
+): NbaPropSuggestion[] {
+  const games = stats.recentGames;
+  if (games.length < 3 || stats.min < 16) return [];
+
+  const last5 = games.slice(-5);
+  const candidates: Array<{
+    market: 'pts' | 'reb' | 'ast' | 'pra' | 'threes';
+    label: string;
+    seasonAvg: number;
+    values: number[];
+    l5Values: number[];
+  }> = [
+    {
+      market: 'pts',
+      label: 'PTS',
+      seasonAvg: stats.pts,
+      values: games.map((g) => g.pts),
+      l5Values: last5.map((g) => g.pts),
+    },
+    {
+      market: 'reb',
+      label: 'REB',
+      seasonAvg: stats.reb,
+      values: games.map((g) => g.reb),
+      l5Values: last5.map((g) => g.reb),
+    },
+    {
+      market: 'ast',
+      label: 'AST',
+      seasonAvg: stats.ast,
+      values: games.map((g) => g.ast),
+      l5Values: last5.map((g) => g.ast),
+    },
+    {
+      market: 'pra',
+      label: 'PRA',
+      seasonAvg: stats.pra,
+      values: games.map((g) => g.pra),
+      l5Values: last5.map((g) => g.pra),
+    },
+    {
+      market: 'threes',
+      label: '3PM',
+      seasonAvg: stats.threesAvg,
+      values: games.map((g) => g.threes),
+      l5Values: last5.map((g) => g.threes),
+    },
+  ];
+
+  const out: NbaPropSuggestion[] = [];
+  for (const c of candidates) {
+    if (c.seasonAvg < (c.market === 'threes' ? 1.2 : 3.5)) continue;
+    const l10Avg = c.values.reduce((a, b) => a + b, 0) / c.values.length;
+    const l5Avg = c.l5Values.reduce((a, b) => a + b, 0) / c.l5Values.length;
+
+    // Set a realistic sportsbook-style .5 line anchored slightly below season avg for alt/main over evaluation
+    const line = Math.max(0.5, Math.floor(c.seasonAvg) - 0.5);
+    const l10Hits = c.values.filter((v) => v > line).length;
+    const l5Hits = c.l5Values.filter((v) => v > line).length;
+    const l10HitRate = l10Hits / c.values.length;
+    const l5HitRate = l5Hits / c.l5Values.length;
+
+    // Blend L10 hit rate, L5 form, and season-vs-line margin for a calibrated model prob
+    const blendedProb = Math.max(0.15, Math.min(0.88, l10HitRate * 0.55 + l5HitRate * 0.35 + (l10Avg > line ? 0.06 : -0.04)));
+    // Edge vs standard -110 (~52.4% breakeven)
+    const edge = blendedProb - 0.524;
+
+    out.push({
+      athleteId: player.id,
+      playerName: player.name,
+      teamId: player.teamId,
+      market: c.market,
+      marketLabel: c.label,
+      side: 'Over',
+      line,
+      seasonAvg: Number(c.seasonAvg.toFixed(1)),
+      l10Avg: Number(l10Avg.toFixed(1)),
+      l5Avg: Number(l5Avg.toFixed(1)),
+      l10HitRate,
+      l10Hits,
+      l10Total: c.values.length,
+      l5HitRate,
+      l5Hits,
+      l5Total: c.l5Values.length,
+      modelProb: blendedProb,
+      edge,
+      recentGames: games,
+    });
+  }
+
+  return out;
+}
+
+export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPropSuggestion[]> {
+  const cleanIds = teamIds.filter((id) => /^\d+$/.test(id)).slice(0, 2);
+  if (cleanIds.length === 0) return [];
+
+  const cacheKey = cleanIds.slice().sort().join(',');
+  const now = Date.now();
+  const cached = suggestionsCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.suggestions;
+  }
+
+  const rosters = await Promise.all(
+    cleanIds.map(async (teamId) => {
+      const players = await fetchNbaRoster(teamId);
+      // Skip players marked Out; sample up to 8 active players per team for fast response
+      return players
+        .filter((p) => !(p.injuryStatus ?? '').toLowerCase().includes('out'))
+        .slice(0, 8)
+        .map((p) => ({ ...p, teamId }));
+    }),
+  );
+
+  const pool = rosters.flat();
+  const settled = await Promise.allSettled(
+    pool.map(async (p) => {
+      const stats = await fetchNbaPlayerStats(p.id);
+      return buildSuggestionsFromPlayer({ id: p.id, name: p.name, teamId: p.teamId }, stats);
+    }),
+  );
+
+  const all: NbaPropSuggestion[] = [];
+  for (const r of settled) {
+    if (r.status === 'fulfilled') {
+      all.push(...r.value);
+    }
+  }
+
+  all.sort((a, b) => b.edge - a.edge);
+  const top = all.slice(0, 24);
+  suggestionsCache.set(cacheKey, { expiresAt: now + 300_000, suggestions: top });
+  return top;
 }
 
 export interface GlobalFootballTeamResult extends LiveTeamStats {

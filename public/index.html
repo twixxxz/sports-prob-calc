@@ -651,6 +651,48 @@
           </div>
 
           <div class="results-col">
+            <!-- PLAYER L10 / L5 HIT-RATE GRAPH + MINUTES TREND -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 id="prop-chart-title">Player Game Log &amp; Hit Rate</h2>
+                  <p id="prop-chart-subtitle" class="subtitle" style="margin-top: 0.15rem;">Select a live NBA player to view their L10 bar chart &amp; minutes trend</p>
+                </div>
+                <div class="mode-toggle" role="group" aria-label="Chart window">
+                  <button id="chart-window-l10" class="chip active" type="button" aria-pressed="true">L10</button>
+                  <button id="chart-window-l5" class="chip" type="button" aria-pressed="false">L5</button>
+                </div>
+              </div>
+              <div id="prop-hitrate-banner" class="hitrate-banner hidden">
+                <strong id="prop-hitrate-pct" class="hitrate-pct">—</strong>
+                <span id="prop-hitrate-detail" class="hitrate-detail">—</span>
+              </div>
+              <div id="prop-chart-container" class="prop-chart-container">
+                <span class="match-empty">Pick a live player above (or click any suggested prop below) to render their green/red hit-rate bar chart.</span>
+              </div>
+            </div>
+
+            <!-- SUGGESTED 3-4 LEG PLAYER PROPS BOARD -->
+            <div class="card">
+              <div class="card-header">
+                <h2>Suggested 3–4 Leg Player Props</h2>
+                <div class="sort-bar">
+                  <span class="sort-label">Sort by</span>
+                  <button id="sort-prop-edge" class="sort-pill active" type="button">Edge</button>
+                  <button id="sort-prop-hit" class="sort-pill" type="button">Hit %</button>
+                  <button id="sort-prop-l5" class="sort-pill" type="button">L5 &darr;</button>
+                </div>
+              </div>
+              <div class="suggestion-actions">
+                <button id="btn-suggest-3leg" class="btn secondary small" type="button">+ Load Best 3-Leg Slip</button>
+                <button id="btn-suggest-4leg" class="btn ghost small" type="button">+ Load Best 4-Leg Slip</button>
+                <span id="prop-suggestions-status" class="badge">Select an NBA game or team</span>
+              </div>
+              <div id="prop-suggestions-list" class="suggestions-list">
+                <span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate top 3–4 leg player prop picks.</span>
+              </div>
+            </div>
+
             <div class="card">
               <div class="card-header">
                 <h2>Prop Projection &amp; Value</h2>
