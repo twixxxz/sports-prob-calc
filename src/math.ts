@@ -1460,7 +1460,10 @@ export function computeTableTennisSingleSetMarkets(params: {
     };
   });
 
-  const totLines = [16.5, 17.5, 18.5, 19.5, 20.5];
+  // Dynamic 5-line single-set Over/Under ladder centered on real-time expected set total
+  const minRealisticTotal = Math.max(15.5, startA + startB + 1.5);
+  const centerSetTot = Math.max(minRealisticTotal, roundToHalf(expTotal));
+  const totLines = [-2, -1, 0, 1, 2].map((d) => Number(Math.max(13.5, centerSetTot + d).toFixed(1)));
   const totalPointsLadder: TableTennisTotalRow[] = totLines.map((line) => {
     const pOver = probTotalOver(line);
     const pUnder = Math.max(0, 1 - pOver);

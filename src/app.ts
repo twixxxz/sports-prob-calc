@@ -2258,10 +2258,12 @@ function applyTableTennisMatch(m: TableTennisMatch): void {
 
   if (m.odds.p1Win) getInput('tt-odds-p1').value = m.odds.p1Win.toFixed(2);
   if (m.odds.p2Win) getInput('tt-odds-p2').value = m.odds.p2Win.toFixed(2);
-  if (m.odds.handicapLine !== null) getInput('tt-pts-hc-line').value = String(m.odds.handicapLine);
+  if (ttMarketScope === 'match') {
+    if (m.odds.handicapLine !== null) getInput('tt-pts-hc-line').value = String(m.odds.handicapLine);
+    if (m.odds.totalLine !== null) getInput('tt-total-line').value = String(m.odds.totalLine);
+  }
   if (m.odds.p1HandicapOdds) getInput('tt-odds-pts-p1').value = m.odds.p1HandicapOdds.toFixed(2);
   if (m.odds.p2HandicapOdds) getInput('tt-odds-pts-p2').value = m.odds.p2HandicapOdds.toFixed(2);
-  if (m.odds.totalLine !== null) getInput('tt-total-line').value = String(m.odds.totalLine);
   if (m.odds.overOdds) getInput('tt-odds-over').value = m.odds.overOdds.toFixed(2);
   if (m.odds.underOdds) getInput('tt-odds-under').value = m.odds.underOdds.toFixed(2);
 
@@ -2584,8 +2586,23 @@ function updateTableTennis(): void {
   const bestOf: 5 | 7 = getSelect('tt-best-of').value === '7' ? 7 : 5;
   const strengthMode = getSelect('tt-strength-mode').value;
   const setHcLine = readNum('tt-set-hc-line') ?? -1.5;
-  const ptsHcLine = readNum('tt-pts-hc-line') ?? -2.5;
-  const totalLine = readNum('tt-total-line') ?? 74.5;
+  let ptsHcLine = readNum('tt-pts-hc-line') ?? -2.5;
+  let totalLine = readNum('tt-total-line') ?? (typeof ttMarketScope === 'number' ? 18.5 : 74.5);
+
+  // Guard against Full Match totals/handicaps leaking into Single Set (Advance/Live) evaluation
+  if (typeof ttMarketScope === 'number') {
+    if (totalLine > 28) {
+      totalLine = 18.5;
+      getInput('tt-total-line').value = '18.5';
+    }
+    if (Math.abs(ptsHcLine) > 6.5) {
+      ptsHcLine = ptsHcLine < 0 ? -2.5 : 2.5;
+      getInput('tt-pts-hc-line').value = String(ptsHcLine);
+    }
+  } else if (totalLine <= 28) {
+    totalLine = bestOf === 7 ? 98.5 : 74.5;
+    getInput('tt-total-line').value = String(totalLine);
+  }
 
   let p1PointProb = 0.5;
   if (strengthMode === 'direct') {
