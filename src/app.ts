@@ -2643,6 +2643,46 @@ function updateTableTennis(): void {
   const p2Name = getInput('tt-p2-name').value.trim() || 'Player 2';
   const bestOf: 5 | 7 = getSelect('tt-best-of').value === '7' ? 7 : 5;
   const strengthMode = getSelect('tt-strength-mode').value;
+  const s1 = readNum('tt-live-s1') ?? 0;
+  const s2 = readNum('tt-live-s2') ?? 0;
+  const p1Pts = readNum('tt-live-p1') ?? 0;
+  const p2Pts = readNum('tt-live-p2') ?? 0;
+
+  // Hide & disable finished sets (e.g., when match is in Set 3, Set 1 & Set 2 disappear)
+  const completedSets = ttLiveMode ? Math.max(0, Math.floor(s1) + Math.floor(s2)) : 0;
+  const setsToWin = Math.ceil(bestOf / 2);
+  const matchFinished = ttLiveMode && (Math.floor(s1) >= setsToWin || Math.floor(s2) >= setsToWin);
+  const currentSetNum = completedSets + 1;
+
+  if (typeof ttMarketScope === 'number') {
+    if (matchFinished || ttMarketScope > bestOf) {
+      ttMarketScope = 'match';
+    } else if (ttLiveMode && ttMarketScope <= completedSets) {
+      ttMarketScope = currentSetNum <= bestOf ? currentSetNum : 'match';
+    }
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
+    const sc = btn.dataset.ttScope ?? 'match';
+    if (sc === 'match') {
+      const active = ttMarketScope === 'match';
+      btn.classList.remove('hidden');
+      btn.disabled = false;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+      return;
+    }
+    const setNum = Number(sc);
+    const isFinishedSet = ttLiveMode && setNum <= completedSets;
+    const shouldHide = setNum > bestOf || matchFinished || isFinishedSet;
+    btn.classList.toggle('hidden', shouldHide);
+    btn.disabled = shouldHide;
+    btn.textContent = ttLiveMode && setNum === currentSetNum ? `Set ${setNum} (Live)` : `Set ${setNum}`;
+    const active = !shouldHide && ttMarketScope === setNum;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
   const setHcLine = readNum('tt-set-hc-line') ?? -1.5;
   let ptsHcLine = readNum('tt-pts-hc-line') ?? -2.5;
   let totalLine = readNum('tt-total-line') ?? (typeof ttMarketScope === 'number' ? 18.5 : 74.5);
@@ -2682,11 +2722,6 @@ function updateTableTennis(): void {
     p1PointProb = estimateTableTennisPointProb({ p1Rating: elo1, p2Rating: elo2 });
   }
 
-  const s1 = readNum('tt-live-s1') ?? 0;
-  const s2 = readNum('tt-live-s2') ?? 0;
-  const p1Pts = readNum('tt-live-p1') ?? 0;
-  const p2Pts = readNum('tt-live-p2') ?? 0;
-
   const model = computeTableTennisModel({
     p1PointProb,
     bestOf,
@@ -2699,17 +2734,6 @@ function updateTableTennis(): void {
     currentSetP1Pts: p1Pts,
     currentSetP2Pts: p2Pts,
   });
-
-  // Show/hide Set 6 & Set 7 tabs for Best-of-7
-  document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
-    const sc = btn.dataset.ttScope;
-    if (sc === '6' || sc === '7') {
-      btn.classList.toggle('hidden', bestOf !== 7);
-    }
-  });
-  if (typeof ttMarketScope === 'number' && ttMarketScope > bestOf) {
-    ttMarketScope = 'match';
-  }
 
   const singleSet =
     typeof ttMarketScope === 'number'
@@ -5158,6 +5182,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled || btn.classList.contains('hidden')) return;
       const raw = btn.dataset.ttScope ?? 'match';
       const nextScope: 'match' | number = raw === 'match' ? 'match' : Number(raw);
       const wasMatch = ttMarketScope === 'match';
