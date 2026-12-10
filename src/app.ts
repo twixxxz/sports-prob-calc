@@ -511,6 +511,207 @@ function renderEnrichedStatRow(label: string, pair: [number, number], suffix = '
   `;
 }
 
+const liveVideoUrls: Record<'football' | 'basketball' | 'table-tennis', string> = {
+  football: '',
+  basketball: '',
+  'table-tennis': '',
+};
+const liveVideoOpen: Record<'football' | 'basketball' | 'table-tennis', boolean> = {
+  football: false,
+  basketball: false,
+  'table-tennis': false,
+};
+
+function parseEmbeddableVideo(rawUrl: string): { kind: 'iframe' | 'video'; src: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    // Direct video / HLS stream
+    if (/\.(m3u8|mp4|webm)(\?|$)/i.test(u.pathname + u.search)) {
+      return { kind: 'video', src: u.toString() };
+    }
+    // YouTube / YouTube Live
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be') {
+      let vidId = '';
+      if (host === 'youtu.be') {
+        vidId = u.pathname.replace(/^\/+/, '').split('/')[0] ?? '';
+      } else if (u.pathname.startsWith('/live/')) {
+        vidId = u.pathname.slice('/live/'.length).split('/')[0] ?? '';
+      } else if (u.pathname.startsWith('/embed/')) {
+        vidId = u.pathname.slice('/embed/'.length).split('/')[0] ?? '';
+      } else {
+        vidId = u.searchParams.get('v') ?? '';
+      }
+      if (/^[A-Za-z0-9_-]{6,20}$/.test(vidId)) {
+        return {
+          kind: 'iframe',
+          src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(vidId)}?autoplay=1&mute=1&rel=0`,
+        };
+      }
+    }
+    // Twitch channel
+    if (host === 'twitch.tv') {
+      const channel = u.pathname.replace(/^\/+/, '').split('/')[0] ?? '';
+      if (/^[A-Za-z0-9_]{2,30}$/.test(channel)) {
+        const parentHost = window.location.hostname || 'localhost';
+        return {
+          kind: 'iframe',
+          src: `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(parentHost)}&muted=true`,
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function build2DTrackerSvg(params: {
+  kind: 'football' | 'basketball' | 'table-tennis';
+  homeName: string;
+  awayName: string;
+  homeScore: string | number;
+  awayScore: string | number;
+  attackSide: 'home' | 'away' | 'center';
+  momentumPct?: number;
+  statusLabel: string;
+}): string {
+  const ballX = params.attackSide === 'home' ? 355 : params.attackSide === 'away' ? 125 : 240;
+  const momPct = Math.max(15, Math.min(85, params.momentumPct ?? 50));
+  if (params.kind === 'football') {
+    return `
+      <svg class="live-tracker-svg" viewBox="0 0 480 175" role="img" aria-label="Live football pitch tracker">
+        <rect x="0" y="0" width="480" height="175" rx="8" fill="#0d4a28" />
+        <rect x="14" y="14" width="452" height="147" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="2" />
+        <line x1="240" y1="14" x2="240" y2="161" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+        <circle cx="240" cy="87.5" r="26" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+        <rect x="14" y="46" width="54" height="83" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+        <rect x="412" y="46" width="54" height="83" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" />
+        <rect x="14" y="14" width="${Math.round(4.52 * momPct)}" height="147" fill="rgba(56,189,248,0.12)" />
+        <circle class="tracker-ball-pulse" cx="${ballX}" cy="87.5" r="8" fill="#ffffff" stroke="#0f172a" stroke-width="2" />
+        <text x="24" y="34" fill="#7dd3fc" font-size="11" font-weight="700">${escEnrichedHtml(params.homeName.slice(0, 18))} (${params.homeScore})</text>
+        <text x="456" y="34" fill="#fde68a" font-size="11" font-weight="700" text-anchor="end">${escEnrichedHtml(params.awayName.slice(0, 18))} (${params.awayScore})</text>
+        <text x="240" y="152" fill="#e2e8f0" font-size="10" font-weight="700" text-anchor="middle">${escEnrichedHtml(params.statusLabel)}</text>
+      </svg>
+    `;
+  }
+  if (params.kind === 'basketball') {
+    return `
+      <svg class="live-tracker-svg" viewBox="0 0 480 175" role="img" aria-label="Live basketball court tracker">
+        <rect x="0" y="0" width="480" height="175" rx="8" fill="#6b4423" />
+        <rect x="14" y="14" width="452" height="147" fill="#8b5a2b" stroke="rgba(255,255,255,0.65)" stroke-width="2" />
+        <line x1="240" y1="14" x2="240" y2="161" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" />
+        <circle cx="240" cy="87.5" r="24" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" />
+        <rect x="14" y="54" width="76" height="67" fill="rgba(56,189,248,0.22)" stroke="rgba(255,255,255,0.6)" stroke-width="1.5" />
+        <rect x="390" y="54" width="76" height="67" fill="rgba(245,158,11,0.22)" stroke="rgba(255,255,255,0.6)" stroke-width="1.5" />
+        <circle class="tracker-ball-pulse" cx="${ballX}" cy="87.5" r="8" fill="#f97316" stroke="#111827" stroke-width="2" />
+        <text x="24" y="34" fill="#ffffff" font-size="11" font-weight="700">${escEnrichedHtml(params.homeName.slice(0, 18))}: ${params.homeScore}</text>
+        <text x="456" y="34" fill="#fde68a" font-size="11" font-weight="700" text-anchor="end">${escEnrichedHtml(params.awayName.slice(0, 18))}: ${params.awayScore}</text>
+        <text x="240" y="152" fill="#f8fafc" font-size="10" font-weight="700" text-anchor="middle">${escEnrichedHtml(params.statusLabel)}</text>
+      </svg>
+    `;
+  }
+  return `
+    <svg class="live-tracker-svg" viewBox="0 0 480 175" role="img" aria-label="Live table tennis table tracker">
+      <rect x="0" y="0" width="480" height="175" rx="8" fill="#0b1f3a" />
+      <rect x="24" y="20" width="432" height="135" rx="4" fill="#134e8a" stroke="#ffffff" stroke-width="2.5" />
+      <line x1="24" y1="87.5" x2="456" y2="87.5" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" />
+      <line x1="240" y1="14" x2="240" y2="161" stroke="#e2e8f0" stroke-width="3" stroke-dasharray="5 3" />
+      <circle class="tracker-ball-pulse" cx="${ballX}" cy="78" r="7" fill="#fb923c" stroke="#ffffff" stroke-width="1.5" />
+      <text x="36" y="42" fill="#86efac" font-size="11" font-weight="700">${escEnrichedHtml(params.homeName.slice(0, 18))} (${params.homeScore})</text>
+      <text x="444" y="42" fill="#fde68a" font-size="11" font-weight="700" text-anchor="end">${escEnrichedHtml(params.awayName.slice(0, 18))} (${params.awayScore})</text>
+      <text x="240" y="146" fill="#f8fafc" font-size="10" font-weight="700" text-anchor="middle">${escEnrichedHtml(params.statusLabel)}</text>
+    </svg>
+  `;
+}
+
+function buildLiveMediaPanelHtml(params: {
+  kind: 'football' | 'basketball' | 'table-tennis';
+  prefix: string;
+  homeName: string;
+  awayName: string;
+  homeScore: string | number;
+  awayScore: string | number;
+  statusLabel: string;
+  attackSide: 'home' | 'away' | 'center';
+  momentumPct?: number;
+  espnGameId?: string;
+  espnSportSlug?: string;
+  latestPlay?: string;
+}): string {
+  const ytQuery = encodeURIComponent(`${params.homeName} vs ${params.awayName} live`);
+  const ytLiveUrl = `https://www.youtube.com/results?search_query=${ytQuery}&sp=EgJAAQ%253D%253D`;
+  const oneXBetPath =
+    params.kind === 'table-tennis' ? 'table-tennis' : params.kind === 'basketball' ? 'basketball' : 'football';
+  const oneXBetUrl = `https://1xbet.com/en/live/${oneXBetPath}`;
+  const espnUrl =
+    params.espnGameId && params.espnSportSlug
+      ? `https://www.espn.com/${params.espnSportSlug}/game/_/gameId/${encodeURIComponent(params.espnGameId)}`
+      : null;
+
+  const isOpen = liveVideoOpen[params.kind];
+  const savedUrl = liveVideoUrls[params.kind];
+  const parsed = savedUrl ? parseEmbeddableVideo(savedUrl) : null;
+
+  const playerInner = parsed
+    ? parsed.kind === 'iframe'
+      ? `<div class="live-video-frame-wrap"><iframe src="${escEnrichedHtml(parsed.src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`
+      : `<div class="live-video-frame-wrap"><video src="${escEnrichedHtml(parsed.src)}" controls autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;"></video></div>`
+    : `<p class="match-empty" style="margin:0;">Paste any live YouTube, Twitch, or direct .m3u8/.mp4 stream URL above to watch live right here while tracking odds — or use the 1-click Watch Live buttons.</p>`;
+
+  return `
+    <div class="live-media-panel">
+      <div class="live-media-toolbar">
+        <div class="live-watch-links">
+          <a class="watch-link-btn yt" href="${ytLiveUrl}" target="_blank" rel="noopener noreferrer">▶ YouTube Live</a>
+          ${espnUrl ? `<a class="watch-link-btn" href="${espnUrl}" target="_blank" rel="noopener noreferrer">ESPN Gamecast</a>` : ''}
+          <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet Live Stream</a>
+        </div>
+        <button id="${params.prefix}-toggle-video" class="btn secondary small" type="button">${isOpen ? 'Hide Video Player' : '▶ Open Live Video Player'}</button>
+      </div>
+      <div class="live-tracker-wrap">
+        ${build2DTrackerSvg(params)}
+        <div class="live-tracker-caption">
+          <span>2D Live Match Tracker</span>
+          <span>${escEnrichedHtml(params.latestPlay || params.statusLabel)}</span>
+        </div>
+      </div>
+      <div id="${params.prefix}-video-box" class="live-video-box${isOpen ? '' : ' hidden'}">
+        <div class="live-video-input-row">
+          <input id="${params.prefix}-video-url" type="url" value="${escEnrichedHtml(savedUrl)}" placeholder="Paste YouTube Live, Twitch, or .m3u8/.mp4 stream URL..." />
+          <button id="${params.prefix}-load-video" class="btn primary small" type="button">Load Stream</button>
+          <button id="${params.prefix}-clear-video" class="btn ghost small" type="button">Clear</button>
+        </div>
+        ${playerInner}
+      </div>
+    </div>
+  `;
+}
+
+function bindLiveMediaPanelEvents(
+  kind: 'football' | 'basketball' | 'table-tennis',
+  prefix: string,
+  rerender: () => void,
+): void {
+  document.getElementById(`${prefix}-toggle-video`)?.addEventListener('click', () => {
+    liveVideoOpen[kind] = !liveVideoOpen[kind];
+    rerender();
+  });
+  document.getElementById(`${prefix}-load-video`)?.addEventListener('click', () => {
+    const inp = document.getElementById(`${prefix}-video-url`) as HTMLInputElement | null;
+    if (!inp) return;
+    liveVideoUrls[kind] = inp.value.trim();
+    liveVideoOpen[kind] = true;
+    rerender();
+  });
+  document.getElementById(`${prefix}-clear-video`)?.addEventListener('click', () => {
+    liveVideoUrls[kind] = '';
+    rerender();
+  });
+}
+
 function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
   const prefix = sport === 'football' ? 'fb' : 'bb';
   const card = getEl(`${prefix}-enriched-game-card`);
@@ -670,6 +871,32 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
       ? `<div class="enriched-body-grid">${statsPanelHtml}${playersPanelHtml}${eventsPanelHtml}${oddsPanelHtml}</div>`
       : `<p class="match-empty" style="margin:0;">Detailed live stats and play-by-play will appear once kickoff/tip-off begins.</p>`;
 
+  const latestEv = game.recentEvents?.[0];
+  const espnSportSlug =
+    sport === 'football'
+      ? 'soccer'
+      : game.league === 'mens-college-basketball'
+        ? 'mens-college-basketball'
+        : game.league === 'womens-college-basketball'
+          ? 'womens-college-basketball'
+          : game.league === 'wnba'
+            ? 'wnba'
+            : 'nba';
+  const mediaPanelHtml = buildLiveMediaPanelHtml({
+    kind: sport,
+    prefix: `${prefix}-enr`,
+    homeName: game.home.name,
+    awayName: game.away.name,
+    homeScore: game.home.score,
+    awayScore: game.away.score,
+    statusLabel: `${game.status.toUpperCase()} • ${game.clock}`,
+    attackSide: latestEv ? latestEv.team : 'center',
+    momentumPct: game.stats?.possession?.[0] ?? 50,
+    espnGameId: /^\d+$/.test(game.id) ? game.id : undefined,
+    espnSportSlug,
+    latestPlay: latestEv ? `${latestEv.time ? `${latestEv.time} — ` : ''}${latestEv.text}` : undefined,
+  });
+
   card.innerHTML = `
     <div class="enriched-header">
       <div class="enriched-badges">
@@ -701,9 +928,12 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
       </div>
     </div>
     ${bodyGridHtml}
+    ${mediaPanelHtml}
   `;
 
   card.classList.remove('hidden');
+
+  bindLiveMediaPanelEvents(sport, `${prefix}-enr`, () => renderEnrichedLiveGame(sport, game));
 
   const refreshBtn = document.getElementById(`${prefix}-refresh-enriched`);
   refreshBtn?.addEventListener('click', () => {
@@ -2331,6 +2561,24 @@ function updateTableTennis(): void {
     div.className = 'scoreline-pill';
     div.innerHTML = `<strong>${s.p1Sets} – ${s.p2Sets}</strong><span>${fmtPct(s.probability)}</span>`;
     scoresEl.appendChild(div);
+  }
+
+  const ttMediaHost = document.getElementById('tt-media-host');
+  if (ttMediaHost) {
+    ttMediaHost.innerHTML = buildLiveMediaPanelHtml({
+      kind: 'table-tennis',
+      prefix: 'tt-med',
+      homeName: p1Name,
+      awayName: p2Name,
+      homeScore: model.isLive ? `${s1} (${p1Pts})` : '0',
+      awayScore: model.isLive ? `${s2} (${p2Pts})` : '0',
+      statusLabel: model.isLive ? `LIVE • Sets ${s1}–${s2} • Cur ${p1Pts}–${p2Pts}` : `Best of ${bestOf} • Pre-Game`,
+      attackSide: model.isLive ? (p1Pts >= p2Pts ? 'home' : 'away') : 'center',
+      latestPlay: singleSet
+        ? `Viewing Set ${singleSet.setNumber} (${singleSet.mode === 'live' ? 'Live' : 'Advance'})`
+        : `Projected ${model.expectedTotalPoints.toFixed(1)} total pts`,
+    });
+    bindLiveMediaPanelEvents('table-tennis', 'tt-med', () => updateTableTennis());
   }
 
   renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
