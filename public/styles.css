@@ -3216,3 +3216,13 @@ th {
     max-height: 210px;
   }
 }
+
+
+/* Universal Collapsible Cards across all tabs */
+.card.is-collapsed > :not(.card-header) {
+  display: none !important;
+}
+
+.card.is-collapsed .card-header {
+  margin-bottom: 0;
+}

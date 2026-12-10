@@ -6506,6 +6506,124 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTtToggle('tt-farm-body', 'tt-farm-toggle');
   bindTtToggle('tt-matches-body', 'tt-matches-toggle');
 
+  // Universal Hide/Show toggles + Section View Dropdowns across ALL tabs (Football, Basketball, NBA Props, Table Tennis)
+  const applyPanelSectionView = (
+    mapping: Record<string, string[]>,
+    selected: string,
+  ): void => {
+    const allIds = new Set<string>();
+    for (const ids of Object.values(mapping)) {
+      for (const id of ids) allIds.add(id);
+    }
+    const visibleIds = new Set(selected === 'all' ? Array.from(allIds) : mapping[selected] ?? Array.from(allIds));
+    for (const id of allIds) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.classList.toggle('hidden', !visibleIds.has(id));
+      if (visibleIds.has(id) && selected !== 'all') {
+        el.classList.remove('is-collapsed');
+        const toggleBtn = el.querySelector<HTMLButtonElement>(':scope > .card-header .card-collapse-btn');
+        if (toggleBtn) {
+          toggleBtn.textContent = '▾ Hide';
+          toggleBtn.setAttribute('aria-expanded', 'true');
+        }
+      }
+    }
+  };
+
+  document.getElementById('fb-section-select')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value;
+    applyPanelSectionView(
+      {
+        picks: ['fb-picks-card'],
+        matches: ['fb-selector-card'],
+        calculator: ['fb-calculator-grid'],
+      },
+      val,
+    );
+  });
+
+  document.getElementById('bb-section-select')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value;
+    applyPanelSectionView(
+      {
+        picks: ['bb-picks-card'],
+        matches: ['bb-selector-card'],
+        calculator: ['bb-calculator-grid'],
+      },
+      val,
+    );
+  });
+
+  document.getElementById('nba-section-select')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value;
+    applyPanelSectionView(
+      {
+        selector: ['nba-selector-card'],
+        calculator: ['nba-calculator-grid'],
+        statra: ['statra-props-studio'],
+      },
+      val,
+    );
+  });
+
+  // Inject ▾ Hide / ▸ Show toggle button on every collapsible .card across all 4 tabs
+  document.querySelectorAll<HTMLElement>('.sport-panel .card').forEach((card) => {
+    if (card.dataset.noCollapse === '1') return;
+    const header = card.querySelector<HTMLElement>(':scope > .card-header');
+    if (!header) return;
+    if (header.querySelector('#tt-ev-toggle, #tt-farm-toggle, #tt-matches-toggle, .card-collapse-btn')) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ghost small card-collapse-btn';
+    btn.textContent = '▾ Hide';
+    btn.setAttribute('aria-expanded', 'true');
+    btn.addEventListener('click', () => {
+      const collapsed = card.classList.toggle('is-collapsed');
+      btn.textContent = collapsed ? '▸ Show' : '▾ Hide';
+      btn.setAttribute('aria-expanded', String(!collapsed));
+    });
+
+    const toolbar = header.querySelector<HTMLElement>(':scope > .live-toolbar');
+    if (toolbar) {
+      toolbar.appendChild(btn);
+    } else {
+      header.appendChild(btn);
+    }
+  });
+
+  // Wire Collapse All / Expand All buttons on every tab
+  const setAllCardsInPanel = (panelId: string, collapse: boolean): void => {
+    const panel = document.getElementById(panelId);
+    if (!panel) return;
+    panel.querySelectorAll<HTMLElement>('.card').forEach((card) => {
+      if (card.dataset.noCollapse === '1') return;
+      const btn = card.querySelector<HTMLButtonElement>(':scope > .card-header .card-collapse-btn');
+      if (btn) {
+        card.classList.toggle('is-collapsed', collapse);
+        btn.textContent = collapse ? '▸ Show' : '▾ Hide';
+        btn.setAttribute('aria-expanded', String(!collapse));
+      }
+    });
+    if (panelId === 'panel-table-tennis') {
+      setTtCardCollapsed('tt-ev-body', 'tt-ev-toggle', collapse);
+      setTtCardCollapsed('tt-farm-body', 'tt-farm-toggle', collapse);
+      setTtCardCollapsed('tt-matches-body', 'tt-matches-toggle', collapse);
+    }
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-collapse-all]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.collapseAll) setAllCardsInPanel(btn.dataset.collapseAll, true);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-expand-all]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.expandAll) setAllCardsInPanel(btn.dataset.expandAll, false);
+    });
+  });
+
   // Statra / Real-Style Player Props Studio bindings
   document.querySelectorAll<HTMLButtonElement>('[data-statra-tab]').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
