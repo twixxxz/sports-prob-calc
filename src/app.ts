@@ -2517,9 +2517,15 @@ function renderTableTennisHandicapBoard(
     const p1SafeTag = p1IsLiyamado && row.p1Line > 0 ? '<span class="tt-safe-tag">+FAV</span>' : '';
     const p2SafeTag = !p1IsLiyamado && p2Line > 0 ? '<span class="tt-safe-tag">+FAV</span>' : '';
 
+    const scopeTag = singleSet ? `Set ${singleSet.setNumber}` : 'Match';
+    const b1Label = `${scopeTag} ${p1Name} (${s1}${row.p1Line.toFixed(1)})`;
+    const b2Label = `${scopeTag} ${p2Name} (${s2}${p2Line.toFixed(1)})`;
+    const b1InSlip = ttBuilderLegs.some((l) => l.label === b1Label);
+    const b2InSlip = ttBuilderLegs.some((l) => l.label === b2Label);
+
     const b1 = document.createElement('button');
     b1.type = 'button';
-    b1.className = `bb-hc-pill${p1Sel ? ' selected' : ''}`;
+    b1.className = `bb-hc-pill${p1Sel || b1InSlip ? ' selected' : ''}`;
     b1.innerHTML = `
       <span class="bb-hc-line">(${s1}${row.p1Line.toFixed(1)}) ${p1SafeTag}</span>
       <span class="bb-hc-right">
@@ -2530,12 +2536,13 @@ function renderTableTennisHandicapBoard(
     b1.addEventListener('click', () => {
       selectedTtHandicapSide = 'p1';
       getInput('tt-pts-hc-line').value = row.p1Line.toFixed(1);
+      toggleTableTennisBuilderLeg(b1Label, row.p1CoverProb);
       updateTableTennis();
     });
 
     const b2 = document.createElement('button');
     b2.type = 'button';
-    b2.className = `bb-hc-pill${p2Sel ? ' selected' : ''}`;
+    b2.className = `bb-hc-pill${p2Sel || b2InSlip ? ' selected' : ''}`;
     b2.innerHTML = `
       <span class="bb-hc-line">(${s2}${p2Line.toFixed(1)}) ${p2SafeTag}</span>
       <span class="bb-hc-right">
@@ -2546,6 +2553,7 @@ function renderTableTennisHandicapBoard(
     b2.addEventListener('click', () => {
       selectedTtHandicapSide = 'p2';
       getInput('tt-pts-hc-line').value = row.p1Line.toFixed(1);
+      toggleTableTennisBuilderLeg(b2Label, row.p2CoverProb);
       updateTableTennis();
     });
 
@@ -2573,9 +2581,15 @@ function renderTableTennisHandicapBoard(
     const oSel = matches && selectedTtTotalSide === 'over';
     const uSel = matches && selectedTtTotalSide === 'under';
 
+    const scopeTag = singleSet ? `Set ${singleSet.setNumber}` : 'Match';
+    const overLabel = `${scopeTag} Over ${row.line.toFixed(1)} Pts`;
+    const underLabel = `${scopeTag} Under ${row.line.toFixed(1)} Pts`;
+    const overInSlip = ttBuilderLegs.some((l) => l.label === overLabel);
+    const underInSlip = ttBuilderLegs.some((l) => l.label === underLabel);
+
     const ob = document.createElement('button');
     ob.type = 'button';
-    ob.className = `bb-hc-pill${oSel ? ' selected' : ''}`;
+    ob.className = `bb-hc-pill${oSel || overInSlip ? ' selected' : ''}`;
     ob.innerHTML = `
       <span class="bb-hc-line">Over (${row.line.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -2586,12 +2600,13 @@ function renderTableTennisHandicapBoard(
     ob.addEventListener('click', () => {
       selectedTtTotalSide = 'over';
       getInput('tt-total-line').value = row.line.toFixed(1);
+      toggleTableTennisBuilderLeg(overLabel, row.overProb);
       updateTableTennis();
     });
 
     const ub = document.createElement('button');
     ub.type = 'button';
-    ub.className = `bb-hc-pill${uSel ? ' selected' : ''}`;
+    ub.className = `bb-hc-pill${uSel || underInSlip ? ' selected' : ''}`;
     ub.innerHTML = `
       <span class="bb-hc-line">Under (${row.line.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -2602,6 +2617,7 @@ function renderTableTennisHandicapBoard(
     ub.addEventListener('click', () => {
       selectedTtTotalSide = 'under';
       getInput('tt-total-line').value = row.line.toFixed(1);
+      toggleTableTennisBuilderLeg(underLabel, row.underProb);
       updateTableTennis();
     });
 
@@ -2885,6 +2901,22 @@ function saveTtBuilderLegs(): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+function toggleTableTennisBuilderLeg(label: string, modelProb: number): void {
+  const existing = ttBuilderLegs.findIndex((l) => l.label === label);
+  if (existing >= 0) {
+    ttBuilderLegs.splice(existing, 1);
+  } else {
+    ttBuilderLegs.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      label,
+      modelProb,
+      singleOdds: null,
+    });
+  }
+  saveTtBuilderLegs();
+  updateTableTennisBuilder();
 }
 
 function addTableTennisBuilderLeg(label: string, modelProb: number): void {
