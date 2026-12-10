@@ -627,18 +627,109 @@ function build2DTrackerSvg(params: {
   `;
 }
 
+let floatingDockSize: 'sm' | 'md' | 'lg' = 'md';
+
 function pinFloatingVideo(title: string, rawUrl: string): void {
   const dock = getEl('floating-video-dock');
   const titleEl = getEl('floating-video-title');
   const bodyEl = getEl('floating-video-body');
+  const pipBtn = getEl('floating-video-pip');
   const parsed = parseEmbeddableVideo(rawUrl);
   if (!parsed) return;
-  titleEl.textContent = title;
-  bodyEl.innerHTML =
-    parsed.kind === 'iframe'
-      ? `<div class="live-video-frame-wrap"><iframe src="${escEnrichedHtml(parsed.src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`
-      : `<div class="live-video-frame-wrap"><video src="${escEnrichedHtml(parsed.src)}" controls autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;"></video></div>`;
-  dock.classList.remove('hidden');
+  titleEl.textContent = `▶ ${title}`;
+  if (parsed.kind === 'iframe') {
+    bodyEl.innerHTML = `<div class="live-video-frame-wrap"><iframe src="${escEnrichedHtml(parsed.src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
+    pipBtn.classList.add('hidden');
+  } else {
+    bodyEl.innerHTML = `<div class="live-video-frame-wrap"><video id="floating-native-video" src="${escEnrichedHtml(parsed.src)}" controls autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;"></video></div>`;
+    pipBtn.classList.toggle('hidden', !('pictureInPictureEnabled' in document));
+  }
+  dock.classList.remove('hidden', 'minimized');
+}
+
+function pinFloatingTracker(title: string, trackerSvgHtml: string, caption: string): void {
+  const dock = getEl('floating-video-dock');
+  const titleEl = getEl('floating-video-title');
+  const bodyEl = getEl('floating-video-body');
+  const pipBtn = getEl('floating-video-pip');
+  titleEl.textContent = `Live PiP • ${title}`;
+  bodyEl.innerHTML = `
+    <div style="padding:0.55rem;">
+      ${trackerSvgHtml}
+      <div class="live-tracker-caption" style="margin-top:0.35rem;"><span>${escEnrichedHtml(caption)}</span></div>
+    </div>
+  `;
+  pipBtn.classList.add('hidden');
+  dock.classList.remove('hidden', 'minimized');
+}
+
+function initFloatingDockControls(): void {
+  const dock = getEl('floating-video-dock');
+  const dragHandle = getEl('floating-video-drag');
+  const sizeBtn = getEl('floating-video-size');
+  const minBtn = getEl('floating-video-min');
+  const pipBtn = getEl('floating-video-pip');
+  const closeBtn = getEl('floating-video-close');
+
+  sizeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    floatingDockSize = floatingDockSize === 'md' ? 'lg' : floatingDockSize === 'lg' ? 'sm' : 'md';
+    dock.classList.toggle('size-sm', floatingDockSize === 'sm');
+    dock.classList.toggle('size-lg', floatingDockSize === 'lg');
+    sizeBtn.textContent = floatingDockSize === 'sm' ? 'S' : floatingDockSize === 'lg' ? 'L' : 'M';
+  });
+
+  minBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isMin = dock.classList.toggle('minimized');
+    minBtn.textContent = isMin ? '+' : '—';
+  });
+
+  pipBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const vid = document.getElementById('floating-native-video') as HTMLVideoElement | null;
+    if (vid && typeof vid.requestPictureInPicture === 'function') {
+      void vid.requestPictureInPicture().catch(() => {});
+    }
+  });
+
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dock.classList.add('hidden');
+    getEl('floating-video-body').innerHTML = '';
+  });
+
+  // Draggable dock header (pointer events work on both mouse and touch)
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  dragHandle.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragging = true;
+    const rect = dock.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    dock.style.right = 'auto';
+    dock.style.bottom = 'auto';
+    dock.style.left = `${rect.left}px`;
+    dock.style.top = `${rect.top}px`;
+    dragHandle.setPointerCapture(e.pointerId);
+  });
+
+  dragHandle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const maxLeft = Math.max(0, window.innerWidth - dock.offsetWidth);
+    const maxTop = Math.max(0, window.innerHeight - 40);
+    const nextLeft = Math.max(0, Math.min(maxLeft, e.clientX - offsetX));
+    const nextTop = Math.max(0, Math.min(maxTop, e.clientY - offsetY));
+    dock.style.left = `${nextLeft}px`;
+    dock.style.top = `${nextTop}px`;
+  });
+
+  dragHandle.addEventListener('pointerup', () => {
+    dragging = false;
+  });
 }
 
 function openPopoutStreamWindow(url: string): void {
@@ -734,7 +825,8 @@ function buildLiveMediaPanelHtml(params: {
           <a class="watch-link-btn yt" href="${ytLiveUrl}" target="_blank" rel="noopener noreferrer">▶ YouTube Live</a>
           ${espnUrl ? `<a class="watch-link-btn" href="${espnUrl}" target="_blank" rel="noopener noreferrer">ESPN Gamecast</a>` : ''}
           <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet Live</a>
-          <button id="${params.prefix}-popout-yt" class="btn ghost small" type="button">Pop-Out Mini Window</button>
+          <button id="${params.prefix}-pin-tracker" class="btn ghost small" type="button">Float Tracker PiP</button>
+          <button id="${params.prefix}-popout-yt" class="btn ghost small" type="button">Pop-Out Window</button>
         </div>
         <button id="${params.prefix}-toggle-video" class="btn secondary small" type="button">${isOpen ? 'Hide Video Player' : '▶ Open Live Video Player'}</button>
       </div>
@@ -783,6 +875,18 @@ function bindLiveMediaPanelEvents(
   document.getElementById(`${prefix}-pin-video`)?.addEventListener('click', () => {
     if (liveVideoUrls[kind]) {
       pinFloatingVideo(matchTitle, liveVideoUrls[kind]);
+    }
+  });
+  document.getElementById(`${prefix}-pin-tracker`)?.addEventListener('click', () => {
+    const trackerSvg = document.getElementById(`${prefix}-pin-tracker`)
+      ?.closest('.live-media-panel')
+      ?.querySelector('.live-tracker-svg')?.outerHTML;
+    const caption =
+      document.getElementById(`${prefix}-pin-tracker`)
+        ?.closest('.live-media-panel')
+        ?.querySelector('.live-tracker-caption span:last-child')?.textContent ?? '';
+    if (trackerSvg) {
+      pinFloatingTracker(matchTitle, trackerSvg, caption);
     }
   });
   document.getElementById(`${prefix}-popout-yt`)?.addEventListener('click', () => {
@@ -4803,12 +4907,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  document.getElementById('floating-video-close')?.addEventListener('click', () => {
-    const dock = getEl('floating-video-dock');
-    dock.classList.add('hidden');
-    getEl('floating-video-body').innerHTML = '';
-  });
-
+  initFloatingDockControls();
   void loadProvidersStatus();
   void loadLiveLeague('football');
   void loadSportPicks('football');

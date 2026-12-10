@@ -2514,13 +2514,26 @@ th {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  width: min(420px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px));
   background: #0b1220;
   border: 1px solid #38bdf8;
   border-radius: 12px;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
   z-index: 9999;
   overflow: hidden;
+  transition: width 0.15s ease;
+}
+
+.floating-video-dock.size-sm {
+  width: min(320px, calc(100vw - 32px));
+}
+
+.floating-video-dock.size-lg {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.floating-video-dock.minimized #floating-video-body {
+  display: none;
 }
 
 .floating-video-dock-head {
@@ -2528,12 +2541,25 @@ th {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.45rem 0.7rem;
+  padding: 0.42rem 0.65rem;
   background: #111c32;
   border-bottom: 1px solid var(--border);
   font-size: 0.76rem;
   font-weight: 700;
   color: #f1f5f9;
+  cursor: move;
+  user-select: none;
+}
+
+.floating-dock-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.floating-dock-controls .btn {
+  padding: 0.16rem 0.42rem;
+  font-size: 0.72rem;
 }
 
 .providers-status-strip {

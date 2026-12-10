@@ -1314,9 +1314,14 @@
     </footer>
 
     <div id="floating-video-dock" class="floating-video-dock hidden" aria-label="Pinned Live Video Player">
-      <div class="floating-video-dock-head">
+      <div id="floating-video-drag" class="floating-video-dock-head" title="Drag to move anywhere">
         <span id="floating-video-title">Pinned Live Stream</span>
-        <button id="floating-video-close" class="btn ghost small" type="button">Close</button>
+        <div class="floating-dock-controls">
+          <button id="floating-video-size" class="btn ghost small" type="button" title="Cycle size (S / M / L)">M</button>
+          <button id="floating-video-pip" class="btn ghost small hidden" type="button" title="Browser Picture-in-Picture">PiP</button>
+          <button id="floating-video-min" class="btn ghost small" type="button" title="Minimize">—</button>
+          <button id="floating-video-close" class="btn ghost small" type="button" title="Close">✕</button>
+        </div>
       </div>
       <div id="floating-video-body"></div>
     </div>
