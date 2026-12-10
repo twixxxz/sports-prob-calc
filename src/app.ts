@@ -2007,6 +2007,64 @@ function renderFootballMarketBoard(lambdaHome: number, lambdaAway: number): void
       { key: 'ft_btts_yes', label: 'BTTS Yes', prob: liveFt ? liveFt.bttsYes : ft.bttsYes },
       { key: 'ft_btts_no', label: 'BTTS No', prob: liveFt ? liveFt.bttsNo : ft.bttsNo },
     ]);
+
+    // Team Totals: Total 1 (Home Team) & Total 2 (Away Team) — 1.5, 2.5, 3.5
+    const curHomeGoals = isLive ? Number(selectedFootballMatch!.homeScore) || 0 : 0;
+    const curAwayGoals = isLive ? Number(selectedFootballMatch!.awayScore) || 0 : 0;
+    const remFrac = isLive ? Math.max(0, (90 - Math.min(90, selectedFootballMatch!.liveMinute ?? 0)) / 90) : 1;
+    const remHomeLam = Math.max(0.001, lambdaHome * remFrac);
+    const remAwayLam = Math.max(0.001, lambdaAway * remFrac);
+
+    const poissonOver = (cur: number, remLam: number, line: number): number => {
+      if (cur > line) return 1;
+      const maxNeed = Math.floor(line - cur);
+      let cdf = 0;
+      let term = Math.exp(-remLam);
+      for (let k = 0; k <= maxNeed; k += 1) {
+        if (k > 0) term = (term * remLam) / k;
+        cdf += term;
+      }
+      return Math.max(0, Math.min(1, 1 - cdf));
+    };
+
+    const renderTeamTotalGroup = (title: string, prefixName: string, cur: number, remLam: number): void => {
+      const group = document.createElement('div');
+      const heading = document.createElement('div');
+      heading.className = 'mkt-group-title';
+      heading.textContent = title;
+      group.appendChild(heading);
+
+      const grid = document.createElement('div');
+      grid.className = 'mkt-btn-grid two-col';
+      for (const line of [1.5, 2.5, 3.5]) {
+        const pOver = poissonOver(cur, remLam, line);
+        const pUnder = 1 - pOver;
+        for (const side of [
+          { lbl: `${prefixName} Over ${line}`, prob: pOver },
+          { lbl: `${prefixName} Under ${line}`, prob: pUnder },
+        ]) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mkt-btn';
+          const fair = side.prob > 0.001 ? (1 / side.prob).toFixed(2) : '—';
+          btn.innerHTML = `
+            <span>${side.lbl}</span>
+            <span class="mkt-btn-odds">
+              <strong>${fair}</strong>
+              <small>${fmtPct(side.prob)}</small>
+            </span>
+          `;
+          grid.appendChild(btn);
+        }
+      }
+      group.appendChild(grid);
+      boardEl.appendChild(group);
+    };
+
+    const homeShort = selectedFootballMatch?.homeTeamName || 'Team 1';
+    const awayShort = selectedFootballMatch?.awayTeamName || 'Team 2';
+    renderTeamTotalGroup(`Total 1 — ${homeShort} Goals (1.5 – 3.5)`, 'Total 1', curHomeGoals, remHomeLam);
+    renderTeamTotalGroup(`Total 2 — ${awayShort} Goals (1.5 – 3.5)`, 'Total 2', curAwayGoals, remAwayLam);
   } else if (footballMarketTab === '1h') {
     const h1 = halves.firstHalf;
     addGroup(`1st Half 1X2 (xG: ${h1.lambdaHome.toFixed(2)} – ${h1.lambdaAway.toFixed(2)})`, 3, [
@@ -2168,11 +2226,62 @@ async function runGlobalFootballSearch(query: string): Promise<void> {
       const actions = document.createElement('div');
       actions.className = 'global-team-actions';
 
+      const injectFbOption = (selId: string, team: GlobalFootballTeamResult): void => {
+        const sel = getSelect(selId);
+        if (!Array.from(sel.options).some((o) => o.value === team.id)) {
+          const opt = document.createElement('option');
+          opt.value = team.id;
+          opt.textContent = `${team.name} (${team.record} • ${team.avgScored} GF / ${team.avgAllowed} allowed)`;
+          sel.appendChild(opt);
+        }
+        sel.value = team.id;
+        if (liveState.football.data && !liveState.football.data.teams.some((x) => x.id === team.id)) {
+          liveState.football.data.teams.push(team);
+        }
+      };
+
+      const loadModelBtn = document.createElement('button');
+      loadModelBtn.type = 'button';
+      loadModelBtn.className = 'btn small';
+      loadModelBtn.textContent = 'Load Model';
+      loadModelBtn.addEventListener('click', () => {
+        const pool: LiveMatch[] = [
+          ...(liveBoardState.football.mergedMatches ?? []),
+          ...(liveState.football.data?.matches ?? []),
+        ];
+        const tn = t.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const matched = pool.find((m) => {
+          const hn = m.homeTeamName.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const an = m.awayTeamName.toLowerCase().replace(/[^a-z0-9]/g, '');
+          return (
+            m.homeTeamId === t.id ||
+            m.awayTeamId === t.id ||
+            hn === tn ||
+            an === tn ||
+            (tn.length >= 4 && (hn.includes(tn) || an.includes(tn)))
+          );
+        });
+        if (matched) {
+          selectLiveMatch('football', matched, pool, 'load');
+          wrap.classList.add('hidden');
+          return;
+        }
+        injectFbOption('fb-home-team', t);
+        getInput('fb-home-scored').value = t.avgScored.toFixed(2);
+        getInput('fb-home-conceded').value = t.avgAllowed.toFixed(2);
+        getInput('fb-league-avg').value = t.leagueAvgScored.toFixed(2);
+        getEl('fb-live-status').textContent = `Loaded: ${t.name} (${t.leagueName})`;
+        updateFootball();
+        wrap.classList.add('hidden');
+        getEl('fb-expected-goals').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+
       const homeBtn = document.createElement('button');
       homeBtn.type = 'button';
       homeBtn.className = 'btn secondary small';
       homeBtn.textContent = 'Set Home';
       homeBtn.addEventListener('click', () => {
+        injectFbOption('fb-home-team', t);
         getInput('fb-home-scored').value = t.avgScored.toFixed(2);
         getInput('fb-home-conceded').value = t.avgAllowed.toFixed(2);
         getInput('fb-league-avg').value = t.leagueAvgScored.toFixed(2);
@@ -2185,12 +2294,14 @@ async function runGlobalFootballSearch(query: string): Promise<void> {
       awayBtn.className = 'btn ghost small';
       awayBtn.textContent = 'Set Away';
       awayBtn.addEventListener('click', () => {
+        injectFbOption('fb-away-team', t);
         getInput('fb-away-scored').value = t.avgScored.toFixed(2);
         getInput('fb-away-conceded').value = t.avgAllowed.toFixed(2);
         getEl('fb-live-status').textContent = `Away: ${t.name} (${t.leagueName})`;
         updateFootball();
       });
 
+      actions.appendChild(loadModelBtn);
       actions.appendChild(homeBtn);
       actions.appendChild(awayBtn);
       row.appendChild(info);
@@ -4728,7 +4839,8 @@ function renderPropSuggestions(): void {
     `;
     col.appendChild(head);
 
-    const sortedPlayers = sortPropArray(grp.players);
+    const sortedPlayers = sortPropArray(grp.players).filter((s) => isPlayerOn1xBetProps(s));
+    if (sortedPlayers.length === 0) continue;
     for (const s of sortedPlayers) {
       const card = document.createElement('div');
       card.className = 'team-prop-player-card';
@@ -4890,6 +5002,23 @@ let statraLastSelection: {
   avg: number;
 } | null = null;
 
+function isPlayerOn1xBetProps(s: NbaPropSuggestion): boolean {
+  if (s.l10Total < 3) return false;
+  const avgMin =
+    s.recentGames.length > 0
+      ? s.recentGames.reduce((acc, g) => acc + g.min, 0) / s.recentGames.length
+      : 0;
+  if (avgMin < 18) return false;
+  const hasAny1xBetNbaLink = nbaMatchesCache.some((m) => Boolean(m.oneXBetUrl));
+  if (hasAny1xBetNbaLink) {
+    const url = getOneXBetNbaPropsUrl(s.teamId, s.teamName);
+    if (url === 'https://1xbet-ph-mobi.com/en/line/basketball/13589-nba') {
+      return false;
+    }
+  }
+  return true;
+}
+
 function getOneXBetNbaPropsUrl(teamId?: string | null, teamName?: string | null): string {
   const fallback = 'https://1xbet-ph-mobi.com/en/line/basketball/13589-nba';
   const norm = (s?: string | null) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -4955,7 +5084,7 @@ function getStatraPlayersPool(): {
     if (!grp) continue;
     const sideKey: 'away' | 'home' = idx === 0 ? 'away' : 'home';
     for (const p of grp.players) {
-      if (seen.has(p.athleteId)) continue;
+      if (seen.has(p.athleteId) || !isPlayerOn1xBetProps(p)) continue;
       seen.add(p.athleteId);
       players.push({ ...p, sideKey });
     }

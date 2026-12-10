@@ -1054,7 +1054,11 @@ export function buildSuggestionsFromPlayer(
   stats: NbaPlayerSeasonStats,
 ): NbaPropSuggestion[] {
   const games = stats.recentGames;
-  if (games.length < 3 || stats.min < 14) return [];
+  if (games.length < 3 || stats.min < 18) return [];
+  if (player.injuryStatus && /\b(out|doubtful|injured|suspended|inactive)\b/i.test(player.injuryStatus)) {
+    return [];
+  }
+  if (stats.pts < 6 && stats.reb < 4 && stats.ast < 3) return [];
 
   const last5 = games.slice(-5);
   const candidates: Array<{
@@ -1290,8 +1294,34 @@ export async function searchAllFootballTeams(query: string): Promise<GlobalFootb
     }
   }
 
-  // Deduplicate by teamId + league, prioritize prefix matches
-  const matches = (allFootballDirCache?.teams ?? []).filter(
+  // Also include live & upcoming 1xBet Global Football teams so international clubs are always searchable
+  const oneXTeams: GlobalFootballTeamResult[] = [];
+  try {
+    const oneXData = await fetchLeagueLiveData('football', '1xbet-all', false);
+    const avg = oneXData.leagueAvgScored ?? 1.35;
+    for (const t of oneXData.teams) {
+      oneXTeams.push({
+        ...t,
+        league: '1xbet-all',
+        leagueName: t.record && t.record !== '1xBet' ? `1xBet • ${t.record}` : '1xBet Global Football',
+        leagueAvgScored: avg,
+      });
+    }
+  } catch {
+    // Non-critical: ESPN directory still works
+  }
+
+  // Deduplicate by normalized team name + league, prioritize prefix matches
+  const seenKey = new Set<string>();
+  const combinedPool: GlobalFootballTeamResult[] = [];
+  for (const t of [...(allFootballDirCache?.teams ?? []), ...oneXTeams]) {
+    const key = `${t.name.toLowerCase().replace(/[^a-z0-9]/g, '')}:${t.league}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    combinedPool.push(t);
+  }
+
+  const matches = combinedPool.filter(
     (t) =>
       t.name.toLowerCase().includes(q) ||
       t.shortName.toLowerCase().includes(q) ||
