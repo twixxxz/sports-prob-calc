@@ -796,7 +796,7 @@ function buildLiveMediaPanelHtml(params: {
   const ytLiveUrl = `https://www.youtube.com/results?search_query=${ytQuery}&sp=EgJAAQ%253D%253D`;
   const oneXBetPath =
     params.kind === 'table-tennis' ? 'table-tennis' : params.kind === 'basketball' ? 'basketball' : 'football';
-  const oneXBetUrl = `https://1xbet.com/en/live/${oneXBetPath}`;
+  const oneXBetUrl = `https://1xbet-ph-mobi.com/en/live/${oneXBetPath}`;
   const espnUrl =
     params.espnGameId && params.espnSportSlug
       ? `https://www.espn.com/${params.espnSportSlug}/game/_/gameId/${encodeURIComponent(params.espnGameId)}`
@@ -839,9 +839,10 @@ function buildLiveMediaPanelHtml(params: {
         <div class="live-watch-links">
           <a class="watch-link-btn yt" href="${ytLiveUrl}" target="_blank" rel="noopener noreferrer">▶ YouTube Live</a>
           ${espnUrl ? `<a class="watch-link-btn" href="${espnUrl}" target="_blank" rel="noopener noreferrer">ESPN Gamecast</a>` : ''}
-          <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet Live</a>
+          <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet PH Live</a>
+          <button id="${params.prefix}-popout-1xbet" class="btn ghost small" type="button">Pop-Out 1xBet</button>
           <button id="${params.prefix}-pin-tracker" class="btn ghost small" type="button">Float Tracker PiP</button>
-          <button id="${params.prefix}-popout-yt" class="btn ghost small" type="button">Pop-Out Window</button>
+          <button id="${params.prefix}-popout-yt" class="btn ghost small" type="button">Pop-Out YouTube</button>
         </div>
         <button id="${params.prefix}-toggle-video" class="btn secondary small" type="button">${isOpen ? 'Hide Video Player' : '▶ Open Live Video Player'}</button>
       </div>
@@ -903,6 +904,10 @@ function bindLiveMediaPanelEvents(
     if (trackerSvg) {
       pinFloatingTracker(matchTitle, trackerSvg, caption);
     }
+  });
+  document.getElementById(`${prefix}-popout-1xbet`)?.addEventListener('click', () => {
+    const path = kind === 'table-tennis' ? 'table-tennis' : kind === 'basketball' ? 'basketball' : 'football';
+    openPopoutStreamWindow(`https://1xbet-ph-mobi.com/en/live/${path}`);
   });
   document.getElementById(`${prefix}-popout-yt`)?.addEventListener('click', () => {
     openPopoutStreamWindow(

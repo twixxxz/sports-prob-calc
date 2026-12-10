@@ -2790,6 +2790,8 @@ export function parse1xBetTableTennisFeed(
 }
 
 const ONEXBET_MIRRORS = [
+  'https://1xbet-ph-mobi.com/service-api',
+  'https://1xbet.com/service-api',
   'https://1xbet.com',
   'https://melbet.com',
   'https://22bet.com',
