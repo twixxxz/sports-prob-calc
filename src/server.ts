@@ -8,7 +8,10 @@ import {
   fetchNbaPlayerStats,
   fetchNbaPropSuggestions,
   fetchNbaRoster,
+  fetchSportBetSuggestions,
+  groupPropSuggestionsByTeam,
   searchAllFootballTeams,
+  searchAllNbaPlayers,
   type SportKey,
 } from './liveData.js';
 
@@ -72,6 +75,23 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (urlPath === '/api/suggestions') {
+    const sport = parsedUrl.searchParams.get('sport') as SportKey | null;
+    const refresh = parsedUrl.searchParams.get('refresh') === '1';
+    if (sport !== 'football' && sport !== 'basketball') {
+      sendJson(res, 400, { error: 'Invalid sport parameter. Use football or basketball.' });
+      return;
+    }
+    try {
+      const result = await fetchSportBetSuggestions(sport, refresh);
+      sendJson(res, 200, result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to generate bet suggestions.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
   if (urlPath === '/api/football/search') {
     const q = parsedUrl.searchParams.get('q') ?? '';
     if (q.trim().length < 2) {
@@ -115,9 +135,26 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const suggestions = await fetchNbaPropSuggestions(rawIds);
-      sendJson(res, 200, { teamIds: rawIds, suggestions });
+      const byTeam = groupPropSuggestionsByTeam(suggestions, rawIds, 5);
+      sendJson(res, 200, { teamIds: rawIds, suggestions, byTeam });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to generate NBA prop suggestions.';
+      sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+
+  if (urlPath === '/api/nba/search') {
+    const q = parsedUrl.searchParams.get('q') ?? '';
+    if (q.trim().length < 2) {
+      sendJson(res, 200, { query: q, players: [] });
+      return;
+    }
+    try {
+      const players = await searchAllNbaPlayers(q);
+      sendJson(res, 200, { query: q, players });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to search NBA players.';
       sendJson(res, 502, { error: message });
     }
     return;

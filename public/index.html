@@ -74,6 +74,29 @@
 
       <!-- FOOTBALL PANEL -->
       <section id="panel-football" class="sport-panel" role="tabpanel" aria-labelledby="tab-football">
+        <!-- TOP LIVE & UPCOMING FOOTBALL BET PICKS -->
+        <div class="card picks-board-card">
+          <div class="card-header">
+            <div>
+              <h2>Top Live &amp; Upcoming Football Bets</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Auto-scanned across top European &amp; global leagues — live matches prioritized</p>
+            </div>
+            <div class="live-toolbar">
+              <div class="mode-toggle" role="group" aria-label="Football picks filter">
+                <button id="fb-picks-all" class="chip active" type="button" aria-pressed="true">All</button>
+                <button id="fb-picks-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+                <button id="fb-picks-upcoming" class="chip" type="button" aria-pressed="false">Top Events</button>
+                <button id="fb-picks-ev" class="chip" type="button" aria-pressed="false">+EV Only</button>
+              </div>
+              <span id="fb-picks-status" class="badge">Scanning top leagues...</span>
+              <button id="fb-picks-refresh" class="btn ghost small" type="button">Refresh Picks</button>
+            </div>
+          </div>
+          <div id="fb-picks-list" class="picks-grid">
+            <span class="match-empty">Scanning live &amp; today's top football matches...</span>
+          </div>
+        </div>
+
         <div class="card live-selector-card">
           <div class="card-header">
             <h2>Live Team &amp; Match Selection (Football)</h2>
@@ -346,6 +369,29 @@
 
       <!-- BASKETBALL PANEL -->
       <section id="panel-basketball" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-basketball">
+        <!-- TOP LIVE & UPCOMING BASKETBALL BET PICKS -->
+        <div class="card picks-board-card">
+          <div class="card-header">
+            <div>
+              <h2>Top Live &amp; Upcoming Basketball Bets</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Auto-scanned across NBA, WNBA, NCAA, G League &amp; FIBA — ML, Spread &amp; Totals</p>
+            </div>
+            <div class="live-toolbar">
+              <div class="mode-toggle" role="group" aria-label="Basketball picks filter">
+                <button id="bb-picks-all" class="chip active" type="button" aria-pressed="true">All</button>
+                <button id="bb-picks-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+                <button id="bb-picks-upcoming" class="chip" type="button" aria-pressed="false">Top Events</button>
+                <button id="bb-picks-ev" class="chip" type="button" aria-pressed="false">+EV Only</button>
+              </div>
+              <span id="bb-picks-status" class="badge">Scanning basketball leagues...</span>
+              <button id="bb-picks-refresh" class="btn ghost small" type="button">Refresh Picks</button>
+            </div>
+          </div>
+          <div id="bb-picks-list" class="picks-grid">
+            <span class="match-empty">Scanning live &amp; today's basketball games...</span>
+          </div>
+        </div>
+
         <div class="card live-selector-card">
           <div class="card-header">
             <h2>Live Team &amp; Match Selection (Basketball)</h2>
@@ -575,6 +621,97 @@
               </div>
             </div>
           </div>
+          <div class="nba-player-search-wrap" id="nba-player-search-wrap">
+            <label class="nba-search-label" for="nba-player-search">Search Any NBA Player (All 30 Teams)</label>
+            <div class="nba-search-input-box">
+              <svg class="nba-search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <path d="m21 21-4.3-4.3"></path>
+              </svg>
+              <input
+                id="nba-player-search"
+                type="text"
+                autocomplete="off"
+                placeholder="Search player name or team (e.g. Jimmy Butler, LeBron, Curry, GSW)..."
+                aria-autocomplete="list"
+                aria-controls="nba-player-search-results"
+                aria-expanded="false"
+              />
+              <button id="nba-player-search-clear" class="nba-search-clear hidden" type="button" aria-label="Clear search">&times;</button>
+            </div>
+            <div id="nba-player-search-results" class="nba-search-dropdown hidden" role="listbox" aria-label="NBA player search results"></div>
+          </div>
+
+          <!-- PROP LAB PLAYER HEADER -->
+          <div id="prop-lab" class="prop-lab-card">
+            <div class="prop-lab-markets-bar">
+              <button id="prop-lab-scroll-left" type="button" class="prop-lab-scroll-btn" aria-label="Scroll markets left">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>
+              </button>
+              <div id="prop-lab-market-tabs" class="prop-lab-market-track" role="tablist" aria-label="Prop markets">
+                <button type="button" class="prop-lab-market-tab active" data-market="pts" aria-pressed="true">Points</button>
+                <button type="button" class="prop-lab-market-tab" data-market="ast" aria-pressed="false">Assists</button>
+                <button type="button" class="prop-lab-market-tab" data-market="reb" aria-pressed="false">Rebounds</button>
+                <button type="button" class="prop-lab-market-tab" data-market="threes" aria-pressed="false">Threes</button>
+                <button type="button" class="prop-lab-market-tab" data-market="pa" aria-pressed="false">Points + Assists</button>
+                <button type="button" class="prop-lab-market-tab" data-market="pr" aria-pressed="false">Points + Rebounds</button>
+                <button type="button" class="prop-lab-market-tab" data-market="ra" aria-pressed="false">Rebounds + Assists</button>
+                <button type="button" class="prop-lab-market-tab" data-market="pra" aria-pressed="false">Points + Rebounds + Assists</button>
+                <button type="button" class="prop-lab-market-tab" data-market="stl" aria-pressed="false">Steals</button>
+                <button type="button" class="prop-lab-market-tab" data-market="blk" aria-pressed="false">Blocks</button>
+                <button type="button" class="prop-lab-market-tab" data-market="sb" aria-pressed="false">Stl+Blk</button>
+                <button type="button" class="prop-lab-market-tab" data-market="to" aria-pressed="false">Turnovers</button>
+              </div>
+              <button id="prop-lab-scroll-right" type="button" class="prop-lab-scroll-btn" aria-label="Scroll markets right">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
+              </button>
+            </div>
+
+            <div class="prop-lab-body">
+              <div class="prop-lab-player-block">
+                <div class="prop-lab-portrait" id="prop-lab-portrait">
+                  <img
+                    id="prop-lab-headshot"
+                    class="prop-lab-headshot hidden"
+                    src=""
+                    alt=""
+                    decoding="async"
+                  />
+                  <div id="prop-lab-avatar-fallback" class="prop-lab-avatar-fallback" aria-hidden="true">NBA</div>
+                  <img
+                    id="prop-lab-team-logo"
+                    class="prop-lab-team-logo hidden"
+                    src=""
+                    alt=""
+                    aria-hidden="true"
+                  />
+                </div>
+                <div class="prop-lab-identity">
+                  <div class="prop-lab-name-row">
+                    <h2 id="prop-lab-player-name" class="prop-lab-player-name">Search or Pick a Player</h2>
+                    <span id="prop-lab-injury-badge" class="prop-lab-injury-badge hidden"></span>
+                  </div>
+                  <p id="prop-lab-vitals" class="prop-lab-vitals">Type a name above or select a live NBA game to load headshot, vitals &amp; L10 trends</p>
+                  <p id="prop-lab-matchup-meta" class="prop-lab-matchup-meta hidden"></p>
+                </div>
+              </div>
+
+              <div class="prop-lab-stats-area">
+                <div id="prop-lab-stat-strip" class="prop-lab-stat-strip" aria-label="Player season averages and L10 trend"></div>
+                <div class="prop-lab-right-summary">
+                  <div class="prop-lab-hitrate-box">
+                    <span class="prop-lab-hitrate-label">Hit rate</span>
+                    <div class="prop-lab-hitrate-val">
+                      <strong id="prop-lab-hitrate-pct">—</strong>
+                      <span id="prop-lab-hitrate-frac" class="prop-lab-hitrate-frac"></span>
+                    </div>
+                    <span id="prop-lab-hitrate-sub" class="prop-lab-hitrate-sub">Select player for L10</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="prop-picker-grid">
             <label class="field">
               <span>NBA Team</span>
@@ -611,12 +748,17 @@
                 <span>Prop Market</span>
                 <select id="prop-market">
                   <option value="pts" selected>Points (PTS)</option>
-                  <option value="reb">Rebounds (REB)</option>
                   <option value="ast">Assists (AST)</option>
-                  <option value="pra">PTS + REB + AST (PRA)</option>
-                  <option value="pr">PTS + REB (PR)</option>
-                  <option value="pa">PTS + AST (PA)</option>
+                  <option value="reb">Rebounds (REB)</option>
                   <option value="threes">3-Pointers Made (3PM)</option>
+                  <option value="pa">PTS + AST (PA)</option>
+                  <option value="pr">PTS + REB (PR)</option>
+                  <option value="ra">REB + AST (RA)</option>
+                  <option value="pra">PTS + REB + AST (PRA)</option>
+                  <option value="stl">Steals (STL)</option>
+                  <option value="blk">Blocks (BLK)</option>
+                  <option value="sb">Steals + Blocks (STL+BLK)</option>
+                  <option value="to">Turnovers (TO)</option>
                 </select>
               </label>
               <label class="field">
@@ -722,10 +864,13 @@
               </div>
             </div>
 
-            <!-- SUGGESTED 3-4 LEG PLAYER PROPS BOARD -->
+            <!-- SUGGESTED 3-5 PLAYERS PER TEAM PROPS BOARD -->
             <div class="card">
               <div class="card-header">
-                <h2>Suggested 3–4 Leg Player Props</h2>
+                <div>
+                  <h2>Top 3–5 Players to Bet (Each Team)</h2>
+                  <p class="subtitle" style="margin-top: 0.15rem;">Best single prop per player for both teams in the matchup — click Prop Lab or + Add</p>
+                </div>
                 <div class="sort-bar">
                   <span class="sort-label">Sort by</span>
                   <button id="sort-prop-edge" class="sort-pill active" type="button">Edge</button>
@@ -738,8 +883,8 @@
                 <button id="btn-suggest-4leg" class="btn ghost small" type="button">+ Load Best 4-Leg Slip</button>
                 <span id="prop-suggestions-status" class="badge">Select an NBA game or team</span>
               </div>
-              <div id="prop-suggestions-list" class="suggestions-list">
-                <span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate top 3–4 leg player prop picks.</span>
+              <div id="prop-suggestions-list" class="team-props-grid">
+                <span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate 3–5 top player prop picks for each team.</span>
               </div>
             </div>
 

@@ -1,3 +1,11 @@
+import {
+  computeBasketballModel,
+  computeFootballPoisson,
+  computeLiveFootballPoisson,
+  estimateFootballLambdas,
+  expectedValue,
+} from './math.js';
+
 export type SportKey = 'football' | 'basketball';
 
 export interface LiveTeamStats {
@@ -15,6 +23,7 @@ export interface LiveMatchOdds {
   drawDecimal: number | null;
   awayDecimal: number | null;
   overUnderLine: number | null;
+  homeSpread: number | null;
 }
 
 export interface LiveMatch {
@@ -127,6 +136,7 @@ interface EspnScoreboardPayload {
     competitions?: Array<{
       odds?: Array<{
         overUnder?: number;
+        spread?: number;
         homeTeamOdds?: { moneyLine?: number };
         awayTeamOdds?: { moneyLine?: number };
         drawOdds?: { moneyLine?: number };
@@ -293,6 +303,7 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
           drawDecimal: americanToDecimal(rawOdds.drawOdds?.moneyLine),
           awayDecimal: americanToDecimal(rawOdds.awayTeamOdds?.moneyLine),
           overUnderLine: typeof rawOdds.overUnder === 'number' ? rawOdds.overUnder : null,
+          homeSpread: typeof rawOdds.spread === 'number' && Number.isFinite(rawOdds.spread) ? rawOdds.spread : null,
         }
       : null;
 
@@ -412,12 +423,37 @@ export async function fetchLeagueLiveData(
   }
 }
 
+export function nbaHeadshotUrl(athleteId: string): string {
+  return `https://a.espncdn.com/combiner/i?img=/i/headshots/nba/players/full/${encodeURIComponent(athleteId)}.png&w=320&h=232`;
+}
+
+export function nbaTeamLogoUrl(teamAbbr: string | undefined): string {
+  if (!teamAbbr) return '';
+  const slug = teamAbbr.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!slug) return '';
+  return `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/${slug}.png&w=96&h=96`;
+}
+
 export interface NbaRosterPlayer {
   id: string;
   name: string;
   position: string;
   jersey: string;
   injuryStatus: string | null;
+  headshot: string;
+  displayHeight: string;
+  age: number | null;
+  teamId?: string;
+  teamAbbr?: string;
+  teamName?: string;
+  teamLogo?: string;
+}
+
+export interface NbaPlayerSearchResult extends NbaRosterPlayer {
+  teamId: string;
+  teamAbbr: string;
+  teamName: string;
+  teamLogo: string;
 }
 
 export interface NbaPlayerGameLogEntry {
@@ -429,9 +465,14 @@ export interface NbaPlayerGameLogEntry {
   reb: number;
   ast: number;
   threes: number;
+  stl: number;
+  blk: number;
+  to: number;
   pra: number;
   pr: number;
   pa: number;
+  ra: number;
+  sb: number;
 }
 
 export interface NbaPlayerSeasonStats {
@@ -443,19 +484,38 @@ export interface NbaPlayerSeasonStats {
   ast: number;
   stl: number;
   blk: number;
+  to: number;
   fgPct: number;
   threePct: number;
   pra: number;
   pr: number;
   pa: number;
+  ra: number;
+  sb: number;
   threesAvg: number;
   recentGames: NbaPlayerGameLogEntry[];
+  name?: string;
+  position?: string;
+  displayHeight?: string;
+  age?: number | null;
+  headshot?: string;
+  teamId?: string;
+  teamAbbr?: string;
+  teamName?: string;
+  teamLogo?: string;
 }
 
 export interface NbaPropSuggestion {
   athleteId: string;
   playerName: string;
   teamId: string;
+  teamName?: string;
+  teamAbbr?: string;
+  teamLogo?: string;
+  headshot?: string;
+  position?: string;
+  jersey?: string;
+  injuryStatus?: string | null;
   market: 'pts' | 'reb' | 'ast' | 'pra' | 'threes';
   marketLabel: string;
   side: 'Over' | 'Under';
@@ -470,21 +530,55 @@ export interface NbaPropSuggestion {
   l5Hits: number;
   l5Total: number;
   modelProb: number;
+  fairOdds?: number;
   edge: number;
+  verdict?: 'STRONG BET' | 'VALUE PROP' | 'SOLID LEAN';
   recentGames: NbaPlayerGameLogEntry[];
 }
 
+export interface NbaTeamPropGroup {
+  teamId: string;
+  teamName: string;
+  teamAbbr: string;
+  teamLogo: string;
+  players: NbaPropSuggestion[];
+}
+
 interface EspnRosterPayload {
+  team?: {
+    id?: string;
+    abbreviation?: string;
+    displayName?: string;
+    logo?: string;
+    logos?: Array<{ href?: string }>;
+  };
   athletes?: Array<{
     id?: string;
     displayName?: string;
     jersey?: string;
+    displayHeight?: string;
+    age?: number;
+    headshot?: { href?: string };
     position?: { abbreviation?: string };
     injuries?: Array<{ status?: string }>;
   }>;
 }
 
 interface EspnAthleteOverviewPayload {
+  athlete?: {
+    id?: string;
+    displayName?: string;
+    displayHeight?: string;
+    age?: number;
+    position?: { abbreviation?: string };
+    headshot?: { href?: string };
+    team?: {
+      id?: string;
+      abbreviation?: string;
+      displayName?: string;
+      logos?: Array<{ href?: string }>;
+    };
+  };
   statistics?: {
     labels?: string[];
     splits?: Array<{
@@ -533,6 +627,9 @@ export function parseEspnNbaGameLog(payload: EspnGameLogPayload, limit = 10): Nb
   const iReb = idxOf('REB');
   const iAst = idxOf('AST');
   const i3pt = idxOf('3PT');
+  const iStl = idxOf('STL');
+  const iBlk = idxOf('BLK');
+  const iTo = idxOf('TO');
 
   const entries: NbaPlayerGameLogEntry[] = [];
   for (const ev of rawEvents) {
@@ -541,6 +638,9 @@ export function parseEspnNbaGameLog(payload: EspnGameLogPayload, limit = 10): Nb
     const pts = iPts >= 0 ? Number(ev.stats[iPts]) || 0 : 0;
     const reb = iReb >= 0 ? Number(ev.stats[iReb]) || 0 : 0;
     const ast = iAst >= 0 ? Number(ev.stats[iAst]) || 0 : 0;
+    const stl = iStl >= 0 ? Number(ev.stats[iStl]) || 0 : 0;
+    const blk = iBlk >= 0 ? Number(ev.stats[iBlk]) || 0 : 0;
+    const to = iTo >= 0 ? Number(ev.stats[iTo]) || 0 : 0;
     let threes = 0;
     if (i3pt >= 0 && typeof ev.stats[i3pt] === 'string') {
       const made = Number(ev.stats[i3pt].split('-')[0]);
@@ -566,9 +666,14 @@ export function parseEspnNbaGameLog(payload: EspnGameLogPayload, limit = 10): Nb
       reb,
       ast,
       threes,
+      stl,
+      blk,
+      to,
       pra: pts + reb + ast,
       pr: pts + reb,
       pa: pts + ast,
+      ra: reb + ast,
+      sb: stl + blk,
     });
     if (entries.length >= limit) break;
   }
@@ -579,16 +684,30 @@ export function parseEspnNbaGameLog(payload: EspnGameLogPayload, limit = 10): Nb
 
 export function parseEspnNbaRoster(payload: EspnRosterPayload): NbaRosterPlayer[] {
   if (!Array.isArray(payload.athletes)) return [];
+  const teamId = payload.team?.id ? String(payload.team.id) : undefined;
+  const teamAbbr = payload.team?.abbreviation ?? undefined;
+  const teamName = payload.team?.displayName ?? undefined;
+  const teamLogo =
+    payload.team?.logo || payload.team?.logos?.[0]?.href || (teamAbbr ? nbaTeamLogoUrl(teamAbbr) : undefined);
+
   const players: NbaRosterPlayer[] = [];
   for (const a of payload.athletes) {
     if (!a.id || !a.displayName) continue;
+    const id = String(a.id);
     const injuryStatus = a.injuries?.[0]?.status ?? null;
     players.push({
-      id: String(a.id),
+      id,
       name: a.displayName,
       position: a.position?.abbreviation ?? '',
       jersey: a.jersey ?? '',
       injuryStatus,
+      headshot: a.headshot?.href || nbaHeadshotUrl(id),
+      displayHeight: a.displayHeight ?? '',
+      age: typeof a.age === 'number' && Number.isFinite(a.age) ? a.age : null,
+      teamId,
+      teamAbbr,
+      teamName,
+      teamLogo,
     });
   }
   return players.sort((a, b) => a.name.localeCompare(b.name));
@@ -618,8 +737,13 @@ export function parseEspnNbaPlayerStats(
   const ast = getNum('AST');
   const stl = getNum('STL');
   const blk = getNum('BLK');
+  const to = getNum('TO');
   const fgPct = getNum('FG%');
   const threePct = getNum('3P%');
+
+  const ath = payload.athlete;
+  const teamAbbr = ath?.team?.abbreviation ?? undefined;
+  const teamLogo = ath?.team?.logos?.[0]?.href || (teamAbbr ? nbaTeamLogoUrl(teamAbbr) : undefined);
 
   return {
     athleteId,
@@ -630,13 +754,25 @@ export function parseEspnNbaPlayerStats(
     ast,
     stl,
     blk,
+    to,
     fgPct,
     threePct,
     pra: Number((pts + reb + ast).toFixed(1)),
     pr: Number((pts + reb).toFixed(1)),
     pa: Number((pts + ast).toFixed(1)),
+    ra: Number((reb + ast).toFixed(1)),
+    sb: Number((stl + blk).toFixed(1)),
     threesAvg: 0,
     recentGames: [],
+    name: ath?.displayName,
+    position: ath?.position?.abbreviation,
+    displayHeight: ath?.displayHeight,
+    age: typeof ath?.age === 'number' && Number.isFinite(ath.age) ? ath.age : null,
+    headshot: ath?.headshot?.href || nbaHeadshotUrl(athleteId),
+    teamId: ath?.team?.id ? String(ath.team.id) : undefined,
+    teamAbbr,
+    teamName: ath?.team?.displayName,
+    teamLogo,
   };
 }
 
@@ -687,6 +823,26 @@ export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerS
     if (recentGames.length > 0) {
       const avg3 = recentGames.reduce((acc, g) => acc + g.threes, 0) / recentGames.length;
       stats.threesAvg = Number(avg3.toFixed(1));
+      if (stats.to === 0) {
+        const avgTo = recentGames.reduce((acc, g) => acc + g.to, 0) / recentGames.length;
+        stats.to = Number(avgTo.toFixed(1));
+      }
+    }
+  }
+
+  // Enrich vitals from cached NBA directory if overview didn't include athlete profile
+  if (!stats.displayHeight || !stats.teamAbbr) {
+    const dirMatch = allNbaPlayersCache?.players.find((p) => p.id === athleteId);
+    if (dirMatch) {
+      stats.name = stats.name || dirMatch.name;
+      stats.position = stats.position || dirMatch.position;
+      stats.displayHeight = stats.displayHeight || dirMatch.displayHeight;
+      stats.age = stats.age ?? dirMatch.age;
+      stats.headshot = stats.headshot || dirMatch.headshot;
+      stats.teamId = stats.teamId || dirMatch.teamId;
+      stats.teamAbbr = stats.teamAbbr || dirMatch.teamAbbr;
+      stats.teamName = stats.teamName || dirMatch.teamName;
+      stats.teamLogo = stats.teamLogo || dirMatch.teamLogo;
     }
   }
 
@@ -694,14 +850,79 @@ export async function fetchNbaPlayerStats(athleteId: string): Promise<NbaPlayerS
   return stats;
 }
 
+let allNbaPlayersCache: { expiresAt: number; players: NbaPlayerSearchResult[] } | null = null;
+
+export async function searchAllNbaPlayers(query: string): Promise<NbaPlayerSearchResult[]> {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+
+  const now = Date.now();
+  if (!allNbaPlayersCache || allNbaPlayersCache.expiresAt <= now) {
+    const leagueData = await fetchLeagueLiveData('basketball', 'nba');
+    const teams = leagueData.teams;
+    const settled = await mapInBatches(teams, 6, 80, async (team) => {
+      const roster = await fetchNbaRoster(team.id);
+      return roster.map((p): NbaPlayerSearchResult => {
+        const abbr = p.teamAbbr || team.shortName.slice(0, 3).toUpperCase();
+        return {
+          ...p,
+          teamId: p.teamId || team.id,
+          teamAbbr: abbr,
+          teamName: p.teamName || team.name,
+          teamLogo: p.teamLogo || nbaTeamLogoUrl(abbr),
+        };
+      });
+    });
+
+    const combined: NbaPlayerSearchResult[] = [];
+    for (const r of settled) {
+      if (r.status === 'fulfilled') {
+        combined.push(...r.value);
+      }
+    }
+    if (combined.length > 0) {
+      allNbaPlayersCache = { expiresAt: now + 900_000, players: combined };
+    }
+  }
+
+  const matches = (allNbaPlayersCache?.players ?? []).filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.teamName.toLowerCase().includes(q) ||
+      p.teamAbbr.toLowerCase().includes(q),
+  );
+
+  matches.sort((a, b) => {
+    const aName = a.name.toLowerCase();
+    const bName = b.name.toLowerCase();
+    const aStarts = aName.startsWith(q) ? 0 : aName.split(/\s+/).some((w) => w.startsWith(q)) ? 1 : 2;
+    const bStarts = bName.startsWith(q) ? 0 : bName.split(/\s+/).some((w) => w.startsWith(q)) ? 1 : 2;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return a.name.localeCompare(b.name);
+  });
+
+  return matches.slice(0, 20);
+}
+
 const suggestionsCache = new Map<string, { expiresAt: number; suggestions: NbaPropSuggestion[] }>();
 
 export function buildSuggestionsFromPlayer(
-  player: { id: string; name: string; teamId: string },
+  player: {
+    id: string;
+    name: string;
+    teamId: string;
+    teamName?: string;
+    teamAbbr?: string;
+    teamLogo?: string;
+    headshot?: string;
+    position?: string;
+    jersey?: string;
+    injuryStatus?: string | null;
+  },
   stats: NbaPlayerSeasonStats,
 ): NbaPropSuggestion[] {
   const games = stats.recentGames;
-  if (games.length < 3 || stats.min < 16) return [];
+  if (games.length < 3 || stats.min < 14) return [];
 
   const last5 = games.slice(-5);
   const candidates: Array<{
@@ -766,10 +987,21 @@ export function buildSuggestionsFromPlayer(
     // Edge vs standard -110 (~52.4% breakeven)
     const edge = blendedProb - 0.524;
 
+    const fairOdds = Number((1 / blendedProb).toFixed(2));
+    const verdict: NbaPropSuggestion['verdict'] =
+      edge >= 0.12 && l10HitRate >= 0.7 ? 'STRONG BET' : edge >= 0.04 ? 'VALUE PROP' : 'SOLID LEAN';
+
     out.push({
       athleteId: player.id,
       playerName: player.name,
       teamId: player.teamId,
+      teamName: player.teamName ?? stats.teamName,
+      teamAbbr: player.teamAbbr ?? stats.teamAbbr,
+      teamLogo: player.teamLogo ?? stats.teamLogo,
+      headshot: player.headshot ?? stats.headshot ?? nbaHeadshotUrl(player.id),
+      position: player.position ?? stats.position,
+      jersey: player.jersey,
+      injuryStatus: player.injuryStatus ?? null,
       market: c.market,
       marketLabel: c.label,
       side: 'Over',
@@ -784,12 +1016,48 @@ export function buildSuggestionsFromPlayer(
       l5Hits,
       l5Total: c.l5Values.length,
       modelProb: blendedProb,
+      fairOdds,
       edge,
+      verdict,
       recentGames: games,
     });
   }
 
   return out;
+}
+
+export function groupPropSuggestionsByTeam(
+  suggestions: NbaPropSuggestion[],
+  teamIds: string[],
+  maxPerTeam = 5,
+): NbaTeamPropGroup[] {
+  const groups: NbaTeamPropGroup[] = [];
+  for (const teamId of teamIds) {
+    const teamPicks = suggestions
+      .filter((s) => s.teamId === teamId)
+      .sort((a, b) => b.edge - a.edge || b.l10HitRate - a.l10HitRate);
+
+    const distinctPlayers: NbaPropSuggestion[] = [];
+    const seen = new Set<string>();
+    for (const pick of teamPicks) {
+      if (seen.has(pick.athleteId)) continue;
+      seen.add(pick.athleteId);
+      distinctPlayers.push(pick);
+      if (distinctPlayers.length >= maxPerTeam) break;
+    }
+
+    const first = distinctPlayers[0];
+    if (distinctPlayers.length > 0) {
+      groups.push({
+        teamId,
+        teamName: first.teamName || `Team ${teamId}`,
+        teamAbbr: first.teamAbbr || '',
+        teamLogo: first.teamLogo || '',
+        players: distinctPlayers,
+      });
+    }
+  }
+  return groups;
 }
 
 export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPropSuggestion[]> {
@@ -806,18 +1074,32 @@ export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPro
   const rosters = await Promise.all(
     cleanIds.map(async (teamId) => {
       const players = await fetchNbaRoster(teamId);
-      // Skip players marked Out; sample up to 6 active players per team and throttle fetches
+      // Skip players marked Out; scan up to 12 active players per team so we reliably find 3-5 top rotation bets per team
       return players
         .filter((p) => !(p.injuryStatus ?? '').toLowerCase().includes('out'))
-        .slice(0, 6)
+        .slice(0, 12)
         .map((p) => ({ ...p, teamId }));
     }),
   );
 
   const pool = rosters.flat();
-  const settled = await mapInBatches(pool, 3, 120, async (p) => {
+  const settled = await mapInBatches(pool, 6, 60, async (p) => {
     const stats = await fetchNbaPlayerStats(p.id);
-    return buildSuggestionsFromPlayer({ id: p.id, name: p.name, teamId: p.teamId }, stats);
+    return buildSuggestionsFromPlayer(
+      {
+        id: p.id,
+        name: p.name,
+        teamId: p.teamId,
+        teamName: p.teamName,
+        teamAbbr: p.teamAbbr,
+        teamLogo: p.teamLogo,
+        headshot: p.headshot,
+        position: p.position,
+        jersey: p.jersey,
+        injuryStatus: p.injuryStatus,
+      },
+      stats,
+    );
   });
 
   const all: NbaPropSuggestion[] = [];
@@ -827,8 +1109,8 @@ export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPro
     }
   }
 
-  all.sort((a, b) => b.edge - a.edge);
-  const top = all.slice(0, 24);
+  all.sort((a, b) => b.edge - a.edge || b.l10HitRate - a.l10HitRate);
+  const top = all.slice(0, 48);
   suggestionsCache.set(cacheKey, { expiresAt: now + 300_000, suggestions: top });
   return top;
 }
@@ -890,4 +1172,367 @@ export async function searchAllFootballTeams(query: string): Promise<GlobalFootb
   });
 
   return matches.slice(0, 30);
+}
+
+export interface SportBetSuggestion {
+  id: string;
+  sport: SportKey;
+  league: string;
+  leagueName: string;
+  matchId: string;
+  homeTeamId: string;
+  homeTeamName: string;
+  awayTeamId: string;
+  awayTeamName: string;
+  homeScore: string;
+  awayScore: string;
+  state: 'pre' | 'in';
+  statusText: string;
+  liveMinute: number | null;
+  pickLabel: string;
+  marketGroup: string;
+  modelProb: number;
+  fairOdds: number;
+  bookOdds: number | null;
+  ev: number | null;
+  edge: number;
+  verdict: 'LIVE VALUE' | 'VALUE BET' | 'STRONG LEAN';
+  summary: string;
+  spreadLine?: number | null;
+  totalLine?: number | null;
+}
+
+const TOP_FOOTBALL_SCAN_LEAGUES = [
+  'eng.1',
+  'esp.1',
+  'ita.1',
+  'ger.1',
+  'fra.1',
+  'uefa.champions',
+  'uefa.europa',
+  'uefa.europa.conf',
+  'eng.2',
+  'ned.1',
+  'por.1',
+  'usa.1',
+  'bra.1',
+  'ksa.1',
+] as const;
+
+const TOP_BASKETBALL_SCAN_LEAGUES = [
+  'nba',
+  'wnba',
+  'mens-college-basketball',
+  'womens-college-basketball',
+  'nba-development',
+  'fiba',
+] as const;
+
+export function buildFootballMatchSuggestions(data: LeagueLiveResponse): SportBetSuggestion[] {
+  const teamMap = new Map<string, LiveTeamStats>();
+  for (const t of data.teams) {
+    teamMap.set(t.id, t);
+  }
+  const leagueAvg = data.leagueAvgScored ?? 1.35;
+  const out: SportBetSuggestion[] = [];
+
+  for (const m of data.matches) {
+    if (m.state === 'post') continue;
+    const home = teamMap.get(m.homeTeamId);
+    const away = teamMap.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const est = estimateFootballLambdas({
+      homeScored: home.avgScored,
+      homeConceded: home.avgAllowed,
+      awayScored: away.avgScored,
+      awayConceded: away.avgAllowed,
+      leagueAvgGoals: leagueAvg,
+    });
+
+    const isLive = m.state === 'in';
+    const curHome = Number(m.homeScore) || 0;
+    const curAway = Number(m.awayScore) || 0;
+    const minute = m.liveMinute ?? 0;
+
+    const model = isLive
+      ? computeLiveFootballPoisson(est.lambdaHome, est.lambdaAway, curHome, curAway, minute)
+      : computeFootballPoisson(est.lambdaHome, est.lambdaAway);
+
+    const candidates: Array<{
+      pickLabel: string;
+      marketGroup: string;
+      prob: number;
+      bookOdds: number | null;
+    }> = [
+      { pickLabel: `${home.shortName} Win (1)`, marketGroup: '1X2', prob: model.homeWin, bookOdds: m.odds?.homeDecimal ?? null },
+      { pickLabel: 'Draw (X)', marketGroup: '1X2', prob: model.draw, bookOdds: m.odds?.drawDecimal ?? null },
+      { pickLabel: `${away.shortName} Win (2)`, marketGroup: '1X2', prob: model.awayWin, bookOdds: m.odds?.awayDecimal ?? null },
+      { pickLabel: 'Over 2.5 Goals', marketGroup: 'Totals', prob: model.over25, bookOdds: null },
+      { pickLabel: 'Under 2.5 Goals', marketGroup: 'Totals', prob: model.under25, bookOdds: null },
+      { pickLabel: 'BTTS Yes', marketGroup: 'BTTS', prob: model.bttsYes, bookOdds: null },
+      { pickLabel: 'BTTS No', marketGroup: 'BTTS', prob: model.bttsNo, bookOdds: null },
+      { pickLabel: `${home.shortName} or Draw (1X)`, marketGroup: 'Double Chance', prob: Math.min(0.98, model.homeWin + model.draw), bookOdds: null },
+      { pickLabel: `${away.shortName} or Draw (X2)`, marketGroup: 'Double Chance', prob: Math.min(0.98, model.awayWin + model.draw), bookOdds: null },
+    ];
+
+    // Score each candidate: prioritize real +EV when live/book odds exist, otherwise strongest model conviction
+    let best: {
+      pickLabel: string;
+      marketGroup: string;
+      prob: number;
+      bookOdds: number | null;
+      ev: number | null;
+      edge: number;
+      score: number;
+    } | null = null;
+
+    for (const c of candidates) {
+      if (c.prob < 0.28 || c.prob > 0.94) continue;
+      const ev = c.bookOdds && c.bookOdds > 1.01 ? expectedValue(c.prob, c.bookOdds) : null;
+      // Only prefer 1X/X2 when no +EV 1X2 exists and prob is high (>= 72%)
+      if (c.marketGroup === 'Double Chance' && c.prob < 0.72) continue;
+
+      const edge = ev !== null ? ev : c.prob - 0.55;
+      // Boost genuine +EV bets over raw probability leans
+      const score = ev !== null && ev > 0.02 ? 1.0 + ev * 2.5 + (isLive ? 0.18 : 0) : c.prob + (isLive ? 0.08 : 0);
+
+      if (!best || score > best.score) {
+        best = {
+          pickLabel: c.pickLabel,
+          marketGroup: c.marketGroup,
+          prob: c.prob,
+          bookOdds: c.bookOdds,
+          ev,
+          edge,
+          score,
+        };
+      }
+    }
+
+    if (!best) continue;
+    const verdict: SportBetSuggestion['verdict'] =
+      isLive && ((best.ev !== null && best.ev > 0.02) || best.prob >= 0.62)
+        ? 'LIVE VALUE'
+        : best.ev !== null && best.ev > 0.02
+          ? 'VALUE BET'
+          : 'STRONG LEAN';
+
+    const expTotal = (est.lambdaHome + est.lambdaAway).toFixed(2);
+    const liveNote = isLive ? `Live ${m.statusText} (${curHome}–${curAway}) • ` : '';
+    const summary = `${liveNote}xG ${est.lambdaHome.toFixed(2)}–${est.lambdaAway.toFixed(2)} (Total ${expTotal}) • ${home.shortName} (${home.record}) vs ${away.shortName} (${away.record})`;
+
+    out.push({
+      id: `${data.league}-${m.id}-${best.marketGroup}`,
+      sport: 'football',
+      league: data.league,
+      leagueName: data.leagueName,
+      matchId: m.id,
+      homeTeamId: m.homeTeamId,
+      homeTeamName: m.homeTeamName,
+      awayTeamId: m.awayTeamId,
+      awayTeamName: m.awayTeamName,
+      homeScore: m.homeScore,
+      awayScore: m.awayScore,
+      state: isLive ? 'in' : 'pre',
+      statusText: m.statusText,
+      liveMinute: m.liveMinute,
+      pickLabel: best.pickLabel,
+      marketGroup: best.marketGroup,
+      modelProb: best.prob,
+      fairOdds: Number((1 / best.prob).toFixed(2)),
+      bookOdds: best.bookOdds,
+      ev: best.ev,
+      edge: best.edge,
+      verdict,
+      summary,
+    });
+  }
+
+  return out;
+}
+
+export function buildBasketballMatchSuggestions(data: LeagueLiveResponse): SportBetSuggestion[] {
+  const teamMap = new Map<string, LiveTeamStats>();
+  for (const t of data.teams) {
+    teamMap.set(t.id, t);
+  }
+  const out: SportBetSuggestion[] = [];
+
+  for (const m of data.matches) {
+    if (m.state === 'post') continue;
+    const home = teamMap.get(m.homeTeamId);
+    const away = teamMap.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const isLive = m.state === 'in';
+    const base = computeBasketballModel({
+      homeScored: home.avgScored,
+      homeAllowed: home.avgAllowed,
+      awayScored: away.avgScored,
+      awayAllowed: away.avgAllowed,
+      homeCourtAdvantage: 3.0,
+      marginStdDev: 11.5,
+      totalStdDev: 18.0,
+      homeSpreadLine: 0,
+      totalPointsLine: 225.5,
+    });
+
+    const spreadLine = m.odds?.homeSpread ?? -(Math.round(base.expectedMargin * 2) / 2);
+    const totalLine = m.odds?.overUnderLine ?? Math.round(base.expectedTotal) + 0.5;
+
+    const model = computeBasketballModel({
+      homeScored: home.avgScored,
+      homeAllowed: home.avgAllowed,
+      awayScored: away.avgScored,
+      awayAllowed: away.avgAllowed,
+      homeCourtAdvantage: 3.0,
+      marginStdDev: 11.5,
+      totalStdDev: 18.0,
+      homeSpreadLine: spreadLine,
+      totalPointsLine: totalLine,
+    });
+
+    const homeSpLabel = spreadLine >= 0 ? `+${spreadLine}` : `${spreadLine}`;
+    const awaySpVal = -spreadLine;
+    const awaySpLabel = awaySpVal >= 0 ? `+${awaySpVal}` : `${awaySpVal}`;
+
+    const candidates: Array<{
+      pickLabel: string;
+      marketGroup: string;
+      prob: number;
+      bookOdds: number | null;
+    }> = [
+      { pickLabel: `${home.shortName} ML`, marketGroup: 'Moneyline', prob: model.homeWin, bookOdds: m.odds?.homeDecimal ?? null },
+      { pickLabel: `${away.shortName} ML`, marketGroup: 'Moneyline', prob: model.awayWin, bookOdds: m.odds?.awayDecimal ?? null },
+      { pickLabel: `${home.shortName} ${homeSpLabel}`, marketGroup: 'Spread', prob: model.homeSpreadCover, bookOdds: m.odds?.homeSpread !== null && m.odds?.homeSpread !== undefined ? 1.91 : null },
+      { pickLabel: `${away.shortName} ${awaySpLabel}`, marketGroup: 'Spread', prob: model.awaySpreadCover, bookOdds: m.odds?.homeSpread !== null && m.odds?.homeSpread !== undefined ? 1.91 : null },
+      { pickLabel: `Over ${totalLine} Pts`, marketGroup: 'Total', prob: model.overTotal, bookOdds: m.odds?.overUnderLine ? 1.91 : null },
+      { pickLabel: `Under ${totalLine} Pts`, marketGroup: 'Total', prob: model.underTotal, bookOdds: m.odds?.overUnderLine ? 1.91 : null },
+    ];
+
+    let best: {
+      pickLabel: string;
+      marketGroup: string;
+      prob: number;
+      bookOdds: number | null;
+      ev: number | null;
+      edge: number;
+      score: number;
+    } | null = null;
+
+    for (const c of candidates) {
+      if (c.prob < 0.35 || c.prob > 0.94) continue;
+      const ev = c.bookOdds && c.bookOdds > 1.01 ? expectedValue(c.prob, c.bookOdds) : null;
+      const edge = ev !== null ? ev : c.prob - 0.524;
+      const score = ev !== null && ev > 0.02 ? 1.0 + ev * 2.5 + (isLive ? 0.18 : 0) : c.prob + (isLive ? 0.08 : 0);
+      if (!best || score > best.score) {
+        best = {
+          pickLabel: c.pickLabel,
+          marketGroup: c.marketGroup,
+          prob: c.prob,
+          bookOdds: c.bookOdds,
+          ev,
+          edge,
+          score,
+        };
+      }
+    }
+
+    if (!best) continue;
+    const verdict: SportBetSuggestion['verdict'] =
+      isLive && ((best.ev !== null && best.ev > 0.02) || best.prob >= 0.6)
+        ? 'LIVE VALUE'
+        : best.ev !== null && best.ev > 0.02
+          ? 'VALUE BET'
+          : 'STRONG LEAN';
+
+    const liveNote = isLive ? `Live ${m.statusText} (${m.awayScore}–${m.homeScore}) • ` : '';
+    const summary = `${liveNote}Proj ${model.expectedAwayPoints.toFixed(1)}–${model.expectedHomePoints.toFixed(1)} (Total ${model.expectedTotal.toFixed(1)}) • ${away.shortName} (${away.record}) @ ${home.shortName} (${home.record})`;
+
+    out.push({
+      id: `${data.league}-${m.id}-${best.marketGroup}`,
+      sport: 'basketball',
+      league: data.league,
+      leagueName: data.leagueName,
+      matchId: m.id,
+      homeTeamId: m.homeTeamId,
+      homeTeamName: m.homeTeamName,
+      awayTeamId: m.awayTeamId,
+      awayTeamName: m.awayTeamName,
+      homeScore: m.homeScore,
+      awayScore: m.awayScore,
+      state: isLive ? 'in' : 'pre',
+      statusText: m.statusText,
+      liveMinute: m.liveMinute,
+      pickLabel: best.pickLabel,
+      marketGroup: best.marketGroup,
+      modelProb: best.prob,
+      fairOdds: Number((1 / best.prob).toFixed(2)),
+      bookOdds: best.bookOdds,
+      ev: best.ev,
+      edge: best.edge,
+      verdict,
+      summary,
+      spreadLine,
+      totalLine,
+    });
+  }
+
+  return out;
+}
+
+const sportSuggestionsCache = new Map<SportKey, { expiresAt: number; updatedAt: string; picks: SportBetSuggestion[] }>();
+
+export async function fetchSportBetSuggestions(
+  sport: SportKey,
+  forceRefresh = false,
+): Promise<{ sport: SportKey; updatedAt: string; leaguesScanned: number; liveCount: number; picks: SportBetSuggestion[] }> {
+  const now = Date.now();
+  const cached = sportSuggestionsCache.get(sport);
+  const leagueKeys = sport === 'football' ? [...TOP_FOOTBALL_SCAN_LEAGUES] : [...TOP_BASKETBALL_SCAN_LEAGUES];
+
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return {
+      sport,
+      updatedAt: cached.updatedAt,
+      leaguesScanned: leagueKeys.length,
+      liveCount: cached.picks.filter((p) => p.state === 'in').length,
+      picks: cached.picks,
+    };
+  }
+
+  const settled = await mapInBatches(leagueKeys, 5, 60, async (league) => {
+    const data = await fetchLeagueLiveData(sport, league, forceRefresh);
+    return sport === 'football' ? buildFootballMatchSuggestions(data) : buildBasketballMatchSuggestions(data);
+  });
+
+  const picks: SportBetSuggestion[] = [];
+  for (const r of settled) {
+    if (r.status === 'fulfilled') {
+      picks.push(...r.value);
+    }
+  }
+
+  // Sort: LIVE first, then +EV picks descending, then highest model probability
+  picks.sort((a, b) => {
+    if (a.state !== b.state) return a.state === 'in' ? -1 : 1;
+    const aHasEv = a.ev !== null && a.ev > 0 ? 1 : 0;
+    const bHasEv = b.ev !== null && b.ev > 0 ? 1 : 0;
+    if (aHasEv !== bHasEv) return bHasEv - aHasEv;
+    if (a.ev !== null && b.ev !== null && Math.abs(b.ev - a.ev) > 0.005) return b.ev - a.ev;
+    return b.modelProb - a.modelProb;
+  });
+
+  const top = picks.slice(0, 24);
+  const updatedAt = new Date().toISOString();
+  sportSuggestionsCache.set(sport, { expiresAt: now + 60_000, updatedAt, picks: top });
+
+  return {
+    sport,
+    updatedAt,
+    leaguesScanned: leagueKeys.length,
+    liveCount: top.filter((p) => p.state === 'in').length,
+    picks: top,
+  };
 }

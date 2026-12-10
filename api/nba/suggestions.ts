@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { fetchNbaPropSuggestions } from '../../src/liveData.js';
+import { fetchNbaPropSuggestions, groupPropSuggestionsByTeam } from '../../src/liveData.js';
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -22,7 +22,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   try {
     const suggestions = await fetchNbaPropSuggestions(rawIds);
-    sendJson(res, 200, { teamIds: rawIds, suggestions });
+    const byTeam = groupPropSuggestionsByTeam(suggestions, rawIds, 5);
+    sendJson(res, 200, { teamIds: rawIds, suggestions, byTeam });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to generate NBA prop suggestions.';
     sendJson(res, 502, { error: message });

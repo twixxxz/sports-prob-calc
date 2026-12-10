@@ -130,7 +130,19 @@ export interface BasketballModelResult {
   underTotal: number;
 }
 
-export type NbaPropMarket = 'pts' | 'reb' | 'ast' | 'pra' | 'pr' | 'pa' | 'threes';
+export type NbaPropMarket =
+  | 'pts'
+  | 'reb'
+  | 'ast'
+  | 'threes'
+  | 'pa'
+  | 'pr'
+  | 'ra'
+  | 'pra'
+  | 'stl'
+  | 'blk'
+  | 'sb'
+  | 'to';
 
 export interface PlayerPropResult {
   projectedMean: number;
@@ -849,7 +861,13 @@ export function defaultNbaPropStdDev(market: NbaPropMarket, projectedMean: numbe
       return Number(Math.max(4.0, mean * 0.3).toFixed(2));
     case 'pa':
       return Number(Math.max(4.0, mean * 0.3).toFixed(2));
+    case 'ra':
+      return Number(Math.max(2.5, mean * 0.36).toFixed(2));
     case 'threes':
+    case 'stl':
+    case 'blk':
+    case 'sb':
+    case 'to':
       return Number(Math.sqrt(mean).toFixed(2));
   }
 }
@@ -876,7 +894,13 @@ export function computePlayerProp(params: {
     params.stdDev && params.stdDev > 0 ? params.stdDev : defaultNbaPropStdDev(params.market, projectedMean);
 
   let overProb: number;
-  if (params.market === 'threes') {
+  if (
+    params.market === 'threes' ||
+    params.market === 'stl' ||
+    params.market === 'blk' ||
+    params.market === 'sb' ||
+    params.market === 'to'
+  ) {
     // P(X > line) = 1 - P(X <= floor(line))
     const cutoff = Math.floor(params.line);
     let underOrEqual = 0;

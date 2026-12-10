@@ -20,9 +20,12 @@ import type {
   LiveMatch,
   LiveTeamStats,
   NbaPlayerGameLogEntry,
+  NbaPlayerSearchResult,
   NbaPlayerSeasonStats,
   NbaPropSuggestion,
   NbaRosterPlayer,
+  NbaTeamPropGroup,
+  SportBetSuggestion,
   SportKey,
 } from './liveData.js';
 
@@ -44,6 +47,12 @@ const liveState: Record<SportKey, { data: LeagueLiveResponse | null; selectedMat
   basketball: { data: null, selectedMatchId: null },
 };
 
+type PicksFilterMode = 'all' | 'live' | 'upcoming' | 'ev';
+const sportPicksState: Record<SportKey, { picks: SportBetSuggestion[]; filter: PicksFilterMode; loaded: boolean }> = {
+  football: { picks: [], filter: 'all', loaded: false },
+  basketball: { picks: [], filter: 'all', loaded: false },
+};
+
 let nbaTeamsCache: LiveTeamStats[] = [];
 let nbaMatchesCache: LiveMatch[] = [];
 let selectedPropMatchId: string | null = null;
@@ -61,8 +70,14 @@ let currentGameMarketModel: {
   underTotal: number;
 } | null = null;
 let currentNbaPlayerStats: NbaPlayerSeasonStats | null = null;
+let currentNbaPlayerMeta: Partial<NbaRosterPlayer> | null = null;
+const nbaRosterPlayersById = new Map<string, NbaRosterPlayer>();
+let nbaPlayerSearchTimer: number | null = null;
+let nbaSearchResultsCache: NbaPlayerSearchResult[] = [];
+let nbaSearchHighlightIdx = -1;
 let propChartWindow: 10 | 5 = 10;
 let propSuggestionsCache: NbaPropSuggestion[] = [];
+let propSuggestionsByTeamCache: NbaTeamPropGroup[] = [];
 let propSortMode: 'edge' | 'hit' | 'l5' = 'edge';
 let lastPropResult: PlayerPropResult | null = null;
 let builderLegs: BetBuilderLeg[] = [];
@@ -927,8 +942,165 @@ function switchTab(tab: ActiveTab): void {
     if (!liveState[tab].data) {
       void loadLiveLeague(tab);
     }
+    if (!sportPicksState[tab].loaded) {
+      void loadSportPicks(tab);
+    }
   } else if (tab === 'nba-props' && nbaTeamsCache.length === 0) {
     void loadNbaPropTeams();
+  }
+}
+
+async function loadPickIntoCalculator(pick: SportBetSuggestion): Promise<void> {
+  const prefix = pick.sport === 'football' ? 'fb' : 'bb';
+  const leagueSel = getSelect(`${prefix}-league`);
+  if (leagueSel.value !== pick.league && Array.from(leagueSel.options).some((o) => o.value === pick.league)) {
+    leagueSel.value = pick.league;
+  }
+
+  if (!liveState[pick.sport].data || liveState[pick.sport].data?.league !== pick.league) {
+    await loadLiveLeague(pick.sport);
+  }
+
+  liveState[pick.sport].selectedMatchId = pick.matchId;
+  const data = liveState[pick.sport].data;
+  const match = data?.matches.find((m) => m.id === pick.matchId) ?? null;
+
+  getSelect(`${prefix}-home-team`).value = pick.homeTeamId;
+  getSelect(`${prefix}-away-team`).value = pick.awayTeamId;
+
+  if (pick.sport === 'football') {
+    selectedFootballMatch = match;
+    if (match?.odds?.homeDecimal) getInput('fb-odds-1').value = match.odds.homeDecimal.toFixed(2);
+    if (match?.odds?.drawDecimal) getInput('fb-odds-x').value = match.odds.drawDecimal.toFixed(2);
+    if (match?.odds?.awayDecimal) getInput('fb-odds-2').value = match.odds.awayDecimal.toFixed(2);
+    applyFootballTeams(pick.homeTeamId, pick.awayTeamId);
+  } else {
+    if (match?.odds?.homeDecimal) getInput('bb-odds-home').value = match.odds.homeDecimal.toFixed(2);
+    if (match?.odds?.awayDecimal) getInput('bb-odds-away').value = match.odds.awayDecimal.toFixed(2);
+    if (pick.spreadLine !== null && pick.spreadLine !== undefined) {
+      getInput('bb-spread-line').value = pick.spreadLine.toFixed(1);
+    }
+    if (pick.totalLine !== null && pick.totalLine !== undefined) {
+      getInput('bb-total-line').value = pick.totalLine.toFixed(1);
+    }
+    applyBasketballTeams(pick.homeTeamId, pick.awayTeamId);
+  }
+
+  if (data) {
+    renderMatchStrip(pick.sport, data.matches);
+  }
+
+  const targetId = pick.sport === 'football' ? 'fb-expected-goals' : 'bb-proj-score';
+  getEl(targetId).scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function renderSportPicks(sport: SportKey): void {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const listEl = getEl(`${prefix}-picks-list`);
+  const state = sportPicksState[sport];
+  const filtered = state.picks.filter((p) => {
+    if (state.filter === 'live') return p.state === 'in';
+    if (state.filter === 'upcoming') return p.state === 'pre';
+    if (state.filter === 'ev') return p.ev !== null && p.ev > 0;
+    return true;
+  });
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const emptyMsg =
+      state.filter === 'live'
+        ? `No LIVE ${sport} matches with active standings data right now — switch to "Top Events" or "All".`
+        : state.filter === 'ev'
+          ? `No live +EV bookmaker odds matched right now — switch to "All" to see top model leans.`
+          : `No live or scheduled ${sport} matches found across scanned leagues right now.`;
+    listEl.innerHTML = `<span class="match-empty">${emptyMsg}</span>`;
+    return;
+  }
+
+  for (const p of filtered.slice(0, 12)) {
+    const card = document.createElement('div');
+    card.className = p.state === 'in' ? 'pick-card is-live' : 'pick-card';
+
+    const verdictClass =
+      p.verdict === 'LIVE VALUE' ? 'live-val' : p.verdict === 'VALUE BET' ? 'val-bet' : 'lean';
+    const matchupTitle =
+      sport === 'football'
+        ? `${p.homeTeamName} vs ${p.awayTeamName}`
+        : `${p.awayTeamName} @ ${p.homeTeamName}`;
+    const scoreBadge =
+      p.state === 'in'
+        ? `<span class="pick-score-badge">${sport === 'football' ? `${p.homeScore}–${p.awayScore}` : `${p.awayScore}–${p.homeScore}`}</span>`
+        : '';
+    const oddsHtml = p.bookOdds ? `<span>Odds ${p.bookOdds.toFixed(2)}</span>` : '';
+    const evHtml =
+      p.ev !== null
+        ? `<span class="${p.ev > 0 ? 'pos' : ''}">EV ${fmtSignedPct(p.ev)}</span>`
+        : `<span class="pos">Lean ${fmtPct(p.modelProb)}</span>`;
+    const timeText = p.state === 'in' ? `LIVE • ${p.statusText}` : p.statusText;
+
+    card.innerHTML = `
+      <div class="pick-card-top">
+        <span class="pick-league-pill">${p.leagueName}</span>
+        <span class="pick-verdict-pill ${verdictClass}">${p.verdict}</span>
+      </div>
+      <div class="pick-matchup">
+        <span>${matchupTitle}</span>
+        ${scoreBadge}
+      </div>
+      <div class="pick-rec-box">
+        <span class="pick-rec-label">${p.pickLabel}</span>
+        <span class="pick-rec-market">${p.marketGroup}</span>
+      </div>
+      <div class="pick-metrics">
+        <span>Model ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        ${oddsHtml}
+        ${evHtml}
+      </div>
+      <p class="pick-summary">${p.summary}</p>
+      <div class="pick-card-foot">
+        <span class="pick-time ${p.state === 'in' ? 'live' : ''}">${timeText}</span>
+        <button type="button" class="btn secondary small pick-load-btn">Load Match</button>
+      </div>
+    `;
+
+    const loadBtn = card.querySelector<HTMLButtonElement>('.pick-load-btn');
+    loadBtn?.addEventListener('click', () => {
+      void loadPickIntoCalculator(p);
+    });
+
+    listEl.appendChild(card);
+  }
+}
+
+async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<void> {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const statusEl = getEl(`${prefix}-picks-status`);
+  const listEl = getEl(`${prefix}-picks-list`);
+  statusEl.textContent = `Scanning ${sport} leagues...`;
+  if (!sportPicksState[sport].loaded || forceRefresh) {
+    listEl.innerHTML = `<span class="match-empty">Scanning live &amp; upcoming ${sport} matches across top leagues...</span>`;
+  }
+
+  try {
+    const res = await fetch(`/api/suggestions?sport=${encodeURIComponent(sport)}${forceRefresh ? '&refresh=1' : ''}`);
+    const payload = (await res.json()) as {
+      picks?: SportBetSuggestion[];
+      liveCount?: number;
+      leaguesScanned?: number;
+      error?: string;
+    };
+    if (!res.ok || !payload.picks) {
+      throw new Error(payload.error || `Request failed (${res.status})`);
+    }
+    sportPicksState[sport].picks = payload.picks;
+    sportPicksState[sport].loaded = true;
+    const liveCount = payload.liveCount ?? payload.picks.filter((p) => p.state === 'in').length;
+    statusEl.textContent = `${liveCount} live • ${payload.picks.length} picks (${payload.leaguesScanned ?? 0} leagues)`;
+    renderSportPicks(sport);
+  } catch (err) {
+    statusEl.textContent = 'Picks unavailable';
+    listEl.innerHTML = `<span class="match-empty">Could not load ${sport} picks (${err instanceof Error ? err.message : 'error'}).</span>`;
   }
 }
 
@@ -936,20 +1108,30 @@ const PROP_MARKET_LABELS: Record<NbaPropMarket, string> = {
   pts: 'PTS',
   reb: 'REB',
   ast: 'AST',
-  pra: 'PRA',
-  pr: 'PTS+REB',
-  pa: 'PTS+AST',
   threes: '3PM',
+  pa: 'PTS+AST',
+  pr: 'PTS+REB',
+  ra: 'REB+AST',
+  pra: 'PRA',
+  stl: 'STL',
+  blk: 'BLK',
+  sb: 'STL+BLK',
+  to: 'TO',
 };
 
 const PROP_MARKET_FULL_NAMES: Record<NbaPropMarket, string> = {
   pts: 'Points',
   reb: 'Rebounds',
   ast: 'Assists',
-  pra: 'PTS + REB + AST',
-  pr: 'PTS + REB',
-  pa: 'PTS + AST',
-  threes: '3-Pointers Made',
+  threes: 'Threes',
+  pa: 'Points + Assists',
+  pr: 'Points + Rebounds',
+  ra: 'Rebounds + Assists',
+  pra: 'Points + Rebounds + Assists',
+  stl: 'Steals',
+  blk: 'Blocks',
+  sb: 'Stl+Blk',
+  to: 'Turnovers',
 };
 
 function selectBestMarketForPlayer(stats: NbaPlayerSeasonStats): NbaPropMarket {
@@ -1056,9 +1238,14 @@ function applyPlayerStatToMarket(): void {
   else if (market === 'pra') avg = s.pra;
   else if (market === 'pr') avg = s.pr;
   else if (market === 'pa') avg = s.pa;
+  else if (market === 'ra') avg = s.ra;
+  else if (market === 'stl') avg = s.stl;
+  else if (market === 'blk') avg = s.blk;
+  else if (market === 'sb') avg = s.sb;
+  else if (market === 'to') avg = s.to;
   else if (market === 'threes') avg = s.threesAvg > 0 ? s.threesAvg : Number(Math.max(0.5, (s.pts * (s.threePct / 100)) / 4.2).toFixed(1));
 
-  getInput('prop-season-avg').value = avg.toFixed(1);
+  getInput('prop-season-avg').value = Math.max(0.1, avg).toFixed(1);
   getInput('prop-line').value = Math.max(0.5, Math.floor(avg) - 0.5).toFixed(1);
   if (s.min > 0) {
     getInput('prop-season-min').value = s.min.toFixed(1);
@@ -1081,8 +1268,370 @@ function getGameStatForMarket(g: NbaPlayerGameLogEntry, market: NbaPropMarket): 
       return g.pr;
     case 'pa':
       return g.pa;
+    case 'ra':
+      return g.ra;
     case 'threes':
       return g.threes;
+    case 'stl':
+      return g.stl;
+    case 'blk':
+      return g.blk;
+    case 'sb':
+      return g.sb;
+    case 'to':
+      return g.to;
+  }
+}
+
+function nbaHeadshotFallbackUrl(athleteId: string): string {
+  return `https://a.espncdn.com/combiner/i?img=/i/headshots/nba/players/full/${encodeURIComponent(athleteId)}.png&w=320&h=232`;
+}
+
+function initialsFromName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'NBA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
+}
+
+function syncPropLabMarketTabs(activeMarket: NbaPropMarket): void {
+  const tabs = document.querySelectorAll<HTMLButtonElement>('#prop-lab-market-tabs .prop-lab-market-tab');
+  tabs.forEach((btn) => {
+    const isMatch = btn.dataset.market === activeMarket;
+    btn.classList.toggle('active', isMatch);
+    btn.setAttribute('aria-pressed', String(isMatch));
+  });
+}
+
+function renderPropLabHeader(): void {
+  const market = getSelect('prop-market').value as NbaPropMarket;
+  syncPropLabMarketTabs(market);
+
+  const nameEl = getEl('prop-lab-player-name');
+  const vitalsEl = getEl('prop-lab-vitals');
+  const matchupEl = getEl('prop-lab-matchup-meta');
+  const injuryEl = getEl('prop-lab-injury-badge');
+  const headshotEl = document.getElementById('prop-lab-headshot') as HTMLImageElement | null;
+  const fallbackEl = getEl('prop-lab-avatar-fallback');
+  const teamLogoEl = document.getElementById('prop-lab-team-logo') as HTMLImageElement | null;
+  const statStripEl = getEl('prop-lab-stat-strip');
+  const hrPctEl = getEl('prop-lab-hitrate-pct');
+  const hrFracEl = getEl('prop-lab-hitrate-frac');
+  const hrSubEl = getEl('prop-lab-hitrate-sub');
+
+  const stats = currentNbaPlayerStats;
+  const meta = currentNbaPlayerMeta;
+  const playerName =
+    stats?.name || meta?.name || getInput('prop-player-name').value.trim() || 'Search or Pick a Player';
+
+  nameEl.textContent = playerName;
+
+  const injury = meta?.injuryStatus ?? null;
+  if (injury) {
+    injuryEl.textContent = injury;
+    injuryEl.classList.remove('hidden');
+  } else {
+    injuryEl.classList.add('hidden');
+  }
+
+  // Portrait headshot & fallback
+  const athleteId = stats?.athleteId || meta?.id || '';
+  const headshotUrl = stats?.headshot || meta?.headshot || (athleteId ? nbaHeadshotFallbackUrl(athleteId) : '');
+  fallbackEl.textContent = initialsFromName(playerName);
+  if (headshotEl && headshotUrl) {
+    if (headshotEl.src !== headshotUrl) {
+      headshotEl.onload = () => {
+        headshotEl.classList.remove('hidden');
+        fallbackEl.classList.add('hidden');
+      };
+      headshotEl.onerror = () => {
+        headshotEl.classList.add('hidden');
+        fallbackEl.classList.remove('hidden');
+      };
+      headshotEl.src = headshotUrl;
+      headshotEl.alt = playerName;
+    } else if (headshotEl.complete && headshotEl.naturalWidth > 0) {
+      headshotEl.classList.remove('hidden');
+      fallbackEl.classList.add('hidden');
+    }
+  } else if (headshotEl) {
+    headshotEl.classList.add('hidden');
+    fallbackEl.classList.remove('hidden');
+  }
+
+  // Team logo badge
+  const teamLogo = stats?.teamLogo || meta?.teamLogo || '';
+  if (teamLogoEl && teamLogo) {
+    teamLogoEl.src = teamLogo;
+    teamLogoEl.classList.remove('hidden');
+    teamLogoEl.onerror = () => teamLogoEl.classList.add('hidden');
+  } else if (teamLogoEl) {
+    teamLogoEl.classList.add('hidden');
+  }
+
+  // Vitals row: Position • Height • Age • Jersey
+  const pos = stats?.position || meta?.position || '';
+  const height = stats?.displayHeight || meta?.displayHeight || '';
+  const age = stats?.age ?? meta?.age ?? null;
+  const jersey = meta?.jersey ? `#${meta.jersey}` : '';
+  const vitalsParts = [pos, height, age ? `${age} yrs` : '', jersey].filter(Boolean);
+  if (vitalsParts.length > 0) {
+    vitalsEl.textContent = vitalsParts.join('  •  ');
+  } else if (stats) {
+    vitalsEl.textContent = `${stats.gp} GP  •  ${stats.fgPct.toFixed(1)}% FG  •  ${stats.threePct.toFixed(1)}% 3P`;
+  } else {
+    vitalsEl.textContent = 'Type a name above or select a live NBA game to load headshot, vitals & L10 trends';
+  }
+
+  // Matchup meta
+  const teamAbbr = stats?.teamAbbr || meta?.teamAbbr || '';
+  const teamName = stats?.teamName || meta?.teamName || '';
+  if (selectedPropMatch) {
+    matchupEl.textContent = `${selectedPropMatch.awayTeamName} @ ${selectedPropMatch.homeTeamName} • ${selectedPropMatch.statusText}`;
+    matchupEl.classList.remove('hidden');
+  } else if (teamName || teamAbbr) {
+    matchupEl.textContent = teamAbbr && teamName ? `${teamAbbr} • ${teamName}` : teamName || teamAbbr;
+    matchupEl.classList.remove('hidden');
+  } else {
+    matchupEl.classList.add('hidden');
+  }
+
+  // Stat Strip (PTS, AST, REB, 3PM, MIN | STL, BLK, TO) with L10-vs-Season delta pills
+  if (!stats) {
+    statStripEl.innerHTML = '';
+    hrPctEl.textContent = '—';
+    hrPctEl.style.color = '#94a3b8';
+    hrFracEl.textContent = '';
+    hrSubEl.textContent = 'Select player for L10';
+    return;
+  }
+
+  const games = stats.recentGames ?? [];
+  const safeNum = (v: unknown, fb = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+  const avgOf = (fn: (g: NbaPlayerGameLogEntry) => unknown, fallback: number): number => {
+    const fb = safeNum(fallback, 0);
+    if (games.length === 0) return fb;
+    const valid = games.map((g) => fn(g)).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (valid.length === 0) return fb;
+    return valid.reduce((acc, v) => acc + v, 0) / valid.length;
+  };
+
+  const sPts = safeNum(stats.pts);
+  const sAst = safeNum(stats.ast);
+  const sReb = safeNum(stats.reb);
+  const s3pm = safeNum(stats.threesAvg);
+  const sMin = safeNum(stats.min);
+  const sStl = safeNum(stats.stl);
+  const sBlk = safeNum(stats.blk);
+  const sTo = safeNum(stats.to);
+
+  const statCols: Array<{
+    label: string;
+    market: NbaPropMarket | null;
+    val: number;
+    delta: number;
+    secondary?: boolean;
+    divider?: boolean;
+  }> = [
+    { label: 'PTS', market: 'pts', val: avgOf((g) => g.pts, sPts), delta: avgOf((g) => g.pts, sPts) - sPts },
+    { label: 'AST', market: 'ast', val: avgOf((g) => g.ast, sAst), delta: avgOf((g) => g.ast, sAst) - sAst },
+    { label: 'REB', market: 'reb', val: avgOf((g) => g.reb, sReb), delta: avgOf((g) => g.reb, sReb) - sReb },
+    {
+      label: '3PM',
+      market: 'threes',
+      val: avgOf((g) => g.threes, s3pm),
+      delta: avgOf((g) => g.threes, s3pm) - s3pm,
+    },
+    { label: 'MIN', market: null, val: avgOf((g) => g.min, sMin), delta: avgOf((g) => g.min, sMin) - sMin },
+    {
+      label: 'STL',
+      market: 'stl',
+      val: avgOf((g) => g.stl, sStl),
+      delta: avgOf((g) => g.stl, sStl) - sStl,
+      secondary: true,
+      divider: true,
+    },
+    {
+      label: 'BLK',
+      market: 'blk',
+      val: avgOf((g) => g.blk, sBlk),
+      delta: avgOf((g) => g.blk, sBlk) - sBlk,
+      secondary: true,
+    },
+    {
+      label: 'TO',
+      market: 'to',
+      val: avgOf((g) => g.to, sTo),
+      delta: avgOf((g) => g.to, sTo) - sTo,
+      secondary: true,
+    },
+  ];
+
+  statStripEl.innerHTML = '';
+  for (const col of statCols) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'prop-lab-stat-col';
+    if (col.market && col.market === market) btn.classList.add('active');
+    if (col.secondary) btn.classList.add('secondary');
+    if (col.divider) btn.classList.add('divider');
+
+    const roundedDelta = Number(col.delta.toFixed(1));
+    const deltaClass = roundedDelta > 0 ? 'up' : roundedDelta < 0 ? 'down' : 'flat';
+    const arrow = roundedDelta > 0 ? '▲' : roundedDelta < 0 ? '▼' : '•';
+
+    btn.innerHTML = `
+      <span class="prop-lab-stat-lbl">${col.label}</span>
+      <span class="prop-lab-stat-val">${col.val.toFixed(1)}</span>
+      <span class="prop-lab-delta-pill ${deltaClass}" title="L${games.length || 10} avg vs Season avg"><span>${arrow}</span><span>${Math.abs(roundedDelta).toFixed(1)}</span></span>
+    `;
+    if (col.market) {
+      const mKey = col.market;
+      btn.addEventListener('click', () => {
+        getSelect('prop-market').value = mKey;
+        applyPlayerStatToMarket();
+      });
+    } else {
+      btn.style.cursor = 'default';
+    }
+    statStripEl.appendChild(btn);
+  }
+
+  // Hit rate summary box
+  const line = readNum('prop-line') ?? 0;
+  const windowGames = propChartWindow === 5 ? games.slice(-5) : games.slice(-10);
+  if (windowGames.length > 0) {
+    const vals = windowGames.map((g) => getGameStatForMarket(g, market));
+    const hits = vals.filter((v) => v > line).length;
+    const pct = (hits / windowGames.length) * 100;
+    const avgVal = vals.reduce((a, b) => a + b, 0) / vals.length;
+    hrPctEl.textContent = `${pct.toFixed(1)}%`;
+    hrPctEl.style.color = pct >= 60 ? '#16d34f' : pct >= 50 ? '#fbbf24' : '#ed2024';
+    hrFracEl.textContent = `(${hits}/${windowGames.length})`;
+    hrSubEl.textContent = `${windowGames.length} games • Avg ${avgVal.toFixed(1)} ${PROP_MARKET_FULL_NAMES[market]}`;
+  } else {
+    hrPctEl.textContent = '—';
+    hrPctEl.style.color = '#94a3b8';
+    hrFracEl.textContent = '';
+    hrSubEl.textContent = `Season Avg ${(readNum('prop-season-avg') ?? 0).toFixed(1)} ${PROP_MARKET_LABELS[market]}`;
+  }
+}
+
+function closeNbaSearchDropdown(): void {
+  const box = getEl('nba-player-search-results');
+  box.classList.add('hidden');
+  getInput('nba-player-search').setAttribute('aria-expanded', 'false');
+  nbaSearchHighlightIdx = -1;
+}
+
+function selectNbaSearchPlayer(p: NbaPlayerSearchResult): void {
+  closeNbaSearchDropdown();
+  getInput('nba-player-search').value = p.name;
+  getEl('nba-player-search-clear').classList.remove('hidden');
+  currentNbaPlayerMeta = p;
+  nbaRosterPlayersById.set(p.id, p);
+
+  const teamSel = getSelect('prop-nba-team');
+  if (p.teamId && Array.from(teamSel.options).some((o) => o.value === p.teamId)) {
+    teamSel.value = p.teamId;
+  }
+
+  // If player is in one of today's live games, link that matchup context automatically
+  const liveMatch = nbaMatchesCache.find((m) => m.homeTeamId === p.teamId || m.awayTeamId === p.teamId);
+  if (liveMatch) {
+    selectedPropMatchId = liveMatch.id;
+    selectedPropMatch = liveMatch;
+    updatePropGameMarkets(true);
+    renderPropMatchStrip();
+  }
+
+  void loadNbaPlayer(p.id, p.name, p);
+}
+
+function renderNbaSearchDropdown(players: NbaPlayerSearchResult[], query: string): void {
+  const box = getEl('nba-player-search-results');
+  const input = getInput('nba-player-search');
+  nbaSearchResultsCache = players;
+  nbaSearchHighlightIdx = -1;
+  box.innerHTML = '';
+
+  if (players.length === 0) {
+    box.innerHTML = `<div class="nba-search-status-msg">No NBA players found matching "${query}".</div>`;
+    box.classList.remove('hidden');
+    input.setAttribute('aria-expanded', 'true');
+    return;
+  }
+
+  players.forEach((p, idx) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'nba-search-item';
+    item.setAttribute('role', 'option');
+    item.dataset.idx = String(idx);
+
+    const vitals = [p.position, p.displayHeight, p.age ? `${p.age} yrs` : '', p.jersey ? `#${p.jersey}` : '']
+      .filter(Boolean)
+      .join(' • ');
+    const injBadge = p.injuryStatus ? `<span class="prop-lab-injury-badge">${p.injuryStatus}</span>` : '';
+
+    item.innerHTML = `
+      <div class="nba-search-item-left">
+        <div class="nba-search-avatar-wrap">
+          <img class="nba-search-avatar" src="${p.headshot}" alt="${p.name}" loading="lazy" />
+          ${p.teamLogo ? `<img class="nba-search-team-badge" src="${p.teamLogo}" alt="" aria-hidden="true" loading="lazy" />` : ''}
+        </div>
+        <div style="min-width: 0;">
+          <div class="nba-search-name">${p.name}</div>
+          <div class="nba-search-sub">${vitals || p.teamName}</div>
+        </div>
+      </div>
+      <div class="nba-search-item-right">
+        ${injBadge}
+        <span class="nba-search-team-pill">${p.teamAbbr}</span>
+      </div>
+    `;
+
+    item.addEventListener('click', () => selectNbaSearchPlayer(p));
+    box.appendChild(item);
+  });
+
+  box.classList.remove('hidden');
+  input.setAttribute('aria-expanded', 'true');
+}
+
+async function runGlobalNbaPlayerSearch(query: string): Promise<void> {
+  const trimmed = query.trim();
+  const clearBtn = getEl('nba-player-search-clear');
+  clearBtn.classList.toggle('hidden', trimmed.length === 0);
+
+  if (trimmed.length < 2) {
+    closeNbaSearchDropdown();
+    return;
+  }
+
+  const box = getEl('nba-player-search-results');
+  box.innerHTML = '<div class="nba-search-status-msg">Searching all 30 NBA rosters...</div>';
+  box.classList.remove('hidden');
+  getInput('nba-player-search').setAttribute('aria-expanded', 'true');
+
+  try {
+    const res = await fetch(`/api/nba/search?q=${encodeURIComponent(trimmed)}`);
+    const rawText = await res.text();
+    let payload: { players?: NbaPlayerSearchResult[]; error?: string } = {};
+    try {
+      payload = JSON.parse(rawText) as { players?: NbaPlayerSearchResult[]; error?: string };
+    } catch {
+      if (res.status === 404) {
+        throw new Error('Server needs restart to enable /api/nba/search');
+      }
+      throw new Error(`Invalid server response (${res.status})`);
+    }
+    if (!res.ok || !payload.players) throw new Error(payload.error || 'Search failed');
+    // Ignore stale response if user kept typing
+    if (getInput('nba-player-search').value.trim() !== trimmed) return;
+    renderNbaSearchDropdown(payload.players, trimmed);
+  } catch (err) {
+    box.innerHTML = `<div class="nba-search-status-msg">Search unavailable (${err instanceof Error ? err.message : 'error'}).</div>`;
   }
 }
 
@@ -1184,8 +1733,8 @@ function renderPlayerPropChart(): void {
   `;
 }
 
-function getSortedSuggestions(): NbaPropSuggestion[] {
-  const copy = propSuggestionsCache.slice();
+function sortPropArray(arr: NbaPropSuggestion[]): NbaPropSuggestion[] {
+  const copy = arr.slice();
   if (propSortMode === 'hit') {
     copy.sort((a, b) => b.l10HitRate - a.l10HitRate || b.edge - a.edge);
   } else if (propSortMode === 'l5') {
@@ -1196,90 +1745,173 @@ function getSortedSuggestions(): NbaPropSuggestion[] {
   return copy;
 }
 
+function getSortedSuggestions(): NbaPropSuggestion[] {
+  return sortPropArray(propSuggestionsCache);
+}
+
 function renderPropSuggestions(): void {
   const listEl = getEl('prop-suggestions-list');
-  const sorted = getSortedSuggestions();
   listEl.innerHTML = '';
 
-  if (sorted.length === 0) {
+  // Build team groups: use server byTeam or fallback-group from propSuggestionsCache
+  let groups: NbaTeamPropGroup[] = propSuggestionsByTeamCache;
+  if (groups.length === 0 && propSuggestionsCache.length > 0) {
+    const teamOrder: string[] = [];
+    for (const s of propSuggestionsCache) {
+      if (!teamOrder.includes(s.teamId)) teamOrder.push(s.teamId);
+    }
+    groups = teamOrder.map((tid) => {
+      const seen = new Set<string>();
+      const players: NbaPropSuggestion[] = [];
+      for (const s of getSortedSuggestions()) {
+        if (s.teamId !== tid || seen.has(s.athleteId)) continue;
+        seen.add(s.athleteId);
+        players.push(s);
+        if (players.length >= 5) break;
+      }
+      const first = players[0];
+      return {
+        teamId: tid,
+        teamName: first?.teamName || nbaTeamsCache.find((t) => t.id === tid)?.name || `Team ${tid}`,
+        teamAbbr: first?.teamAbbr || '',
+        teamLogo: first?.teamLogo || '',
+        players,
+      };
+    });
+  }
+
+  if (groups.length === 0) {
     listEl.innerHTML =
-      '<span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate top 3–4 leg player prop picks.</span>';
+      '<span class="match-empty">Click any live NBA game above (or select an NBA team) to auto-generate 3–5 top player prop picks for each team.</span>';
     return;
   }
 
-  for (const s of sorted.slice(0, 12)) {
-    const row = document.createElement('div');
-    row.className = 'suggestion-row';
+  for (const grp of groups) {
+    const col = document.createElement('div');
+    col.className = 'team-prop-col';
 
-    const left = document.createElement('div');
-    const edgeClass = s.edge > 0 ? 'pos' : 'neg';
-    left.innerHTML = `
-      <div><strong>${s.playerName}</strong> — ${s.side} ${s.line} ${s.marketLabel}</div>
-      <div class="suggestion-metrics">
-        <span class="${edgeClass}">Edge ${fmtSignedPct(s.edge)}</span>
-        <span>Hit ${(s.l10HitRate * 100).toFixed(0)}% (${s.l10Hits}/${s.l10Total})</span>
-        <span>L5 ${(s.l5HitRate * 100).toFixed(0)}% (${s.l5Hits}/${s.l5Total})</span>
-        <span>Avg ${s.l10Avg}</span>
+    const teamDisplay = grp.teamName || nbaTeamsCache.find((t) => t.id === grp.teamId)?.name || `Team ${grp.teamId}`;
+    const logoHtml = grp.teamLogo
+      ? `<img class="team-prop-col-logo" src="${grp.teamLogo}" alt="" aria-hidden="true" loading="lazy" />`
+      : '';
+
+    const head = document.createElement('div');
+    head.className = 'team-prop-col-head';
+    head.innerHTML = `
+      <div class="team-prop-col-title">
+        ${logoHtml}
+        <strong>${teamDisplay}</strong>
       </div>
+      <span class="badge">${grp.players.length} players</span>
     `;
+    col.appendChild(head);
 
-    const btns = document.createElement('div');
-    btns.className = 'suggestion-btns';
+    const sortedPlayers = sortPropArray(grp.players);
+    for (const s of sortedPlayers) {
+      const card = document.createElement('div');
+      card.className = 'team-prop-player-card';
 
-    const graphBtn = document.createElement('button');
-    graphBtn.type = 'button';
-    graphBtn.className = 'btn ghost small';
-    graphBtn.textContent = 'Graph';
-    graphBtn.addEventListener('click', () => {
-      getInput('prop-player-name').value = s.playerName;
-      getSelect('prop-market').value = s.market;
-      getInput('prop-season-avg').value = s.seasonAvg.toFixed(1);
-      getInput('prop-line').value = s.line.toFixed(1);
-      currentNbaPlayerStats = {
-        athleteId: s.athleteId,
-        gp: s.l10Total,
-        min: s.recentGames.reduce((a, g) => a + g.min, 0) / Math.max(1, s.recentGames.length),
-        pts: s.seasonAvg,
-        reb: s.seasonAvg,
-        ast: s.seasonAvg,
-        stl: 0,
-        blk: 0,
-        fgPct: 0,
-        threePct: 0,
-        pra: s.seasonAvg,
-        pr: s.seasonAvg,
-        pa: s.seasonAvg,
-        threesAvg: s.seasonAvg,
-        recentGames: s.recentGames,
-      };
-      updateNbaProp();
-      getEl('prop-chart-title').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
+      const headshot = s.headshot || nbaHeadshotFallbackUrl(s.athleteId);
+      const posMeta = [s.position, s.jersey ? `#${s.jersey}` : ''].filter(Boolean).join(' • ');
+      const verdict = s.verdict || (s.edge >= 0.12 ? 'STRONG BET' : s.edge >= 0.04 ? 'VALUE PROP' : 'SOLID LEAN');
+      const verdictClass = verdict === 'STRONG BET' ? 'val-bet' : verdict === 'VALUE PROP' ? 'live-val' : 'lean';
+      const fairOdds = s.fairOdds ?? (s.modelProb > 0 ? Number((1 / s.modelProb).toFixed(2)) : 1.9);
+      const edgeClass = s.edge > 0 ? 'pos' : 'neg';
 
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'btn secondary small';
-    addBtn.textContent = '+ Add';
-    addBtn.addEventListener('click', () => {
-      const fairOdds = s.modelProb > 0 ? Number((1 / s.modelProb).toFixed(2)) : 1.9;
-      builderLegs.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        label: `${s.playerName} ${s.side} ${s.line} ${s.marketLabel}`,
-        modelProb: s.modelProb,
-        singleOdds: fairOdds,
+      card.innerHTML = `
+        <div class="team-prop-player-top">
+          <div class="team-prop-player-left">
+            <img class="team-prop-avatar" src="${headshot}" alt="${s.playerName}" loading="lazy" />
+            <div style="min-width: 0;">
+              <div class="team-prop-name">${s.playerName}${posMeta ? ` <span class="nba-search-sub">(${posMeta})</span>` : ''}</div>
+              <div class="team-prop-pick">${s.side} ${s.line} ${s.marketLabel}</div>
+            </div>
+          </div>
+          <span class="pick-verdict-pill ${verdictClass}">${verdict}</span>
+        </div>
+        <div class="team-prop-foot">
+          <div class="suggestion-metrics">
+            <span class="${edgeClass}">Edge ${fmtSignedPct(s.edge)}</span>
+            <span>Hit ${(s.l10HitRate * 100).toFixed(0)}% (${s.l10Hits}/${s.l10Total})</span>
+            <span>L5 ${(s.l5HitRate * 100).toFixed(0)}% (${s.l5Hits}/${s.l5Total})</span>
+            <span>Avg ${s.l10Avg}</span>
+            <span>Fair ${fairOdds.toFixed(2)}</span>
+          </div>
+          <div class="suggestion-btns">
+            <button type="button" class="btn ghost small btn-prop-lab">Prop Lab</button>
+            <button type="button" class="btn secondary small btn-prop-add">+ Add</button>
+          </div>
+        </div>
+      `;
+
+      const labBtn = card.querySelector<HTMLButtonElement>('.btn-prop-lab');
+      labBtn?.addEventListener('click', () => {
+        getInput('prop-player-name').value = s.playerName;
+        getSelect('prop-market').value = s.market;
+        getInput('prop-season-avg').value = s.seasonAvg.toFixed(1);
+        getInput('prop-line').value = s.line.toFixed(1);
+        currentNbaPlayerMeta = nbaRosterPlayersById.get(s.athleteId) ?? {
+          id: s.athleteId,
+          name: s.playerName,
+          headshot,
+          position: s.position,
+          jersey: s.jersey,
+          teamId: s.teamId,
+          teamName: s.teamName,
+          teamAbbr: s.teamAbbr,
+          teamLogo: s.teamLogo,
+        };
+        currentNbaPlayerStats = {
+          athleteId: s.athleteId,
+          name: s.playerName,
+          headshot: currentNbaPlayerMeta.headshot,
+          teamAbbr: currentNbaPlayerMeta.teamAbbr,
+          teamName: currentNbaPlayerMeta.teamName,
+          teamLogo: currentNbaPlayerMeta.teamLogo,
+          position: currentNbaPlayerMeta.position,
+          displayHeight: currentNbaPlayerMeta.displayHeight,
+          age: currentNbaPlayerMeta.age,
+          gp: s.l10Total,
+          min: s.recentGames.reduce((a, g) => a + g.min, 0) / Math.max(1, s.recentGames.length),
+          pts: s.recentGames.reduce((a, g) => a + g.pts, 0) / Math.max(1, s.recentGames.length),
+          reb: s.recentGames.reduce((a, g) => a + g.reb, 0) / Math.max(1, s.recentGames.length),
+          ast: s.recentGames.reduce((a, g) => a + g.ast, 0) / Math.max(1, s.recentGames.length),
+          stl: s.recentGames.reduce((a, g) => a + g.stl, 0) / Math.max(1, s.recentGames.length),
+          blk: s.recentGames.reduce((a, g) => a + g.blk, 0) / Math.max(1, s.recentGames.length),
+          to: s.recentGames.reduce((a, g) => a + g.to, 0) / Math.max(1, s.recentGames.length),
+          fgPct: 0,
+          threePct: 0,
+          pra: s.recentGames.reduce((a, g) => a + g.pra, 0) / Math.max(1, s.recentGames.length),
+          pr: s.recentGames.reduce((a, g) => a + g.pr, 0) / Math.max(1, s.recentGames.length),
+          pa: s.recentGames.reduce((a, g) => a + g.pa, 0) / Math.max(1, s.recentGames.length),
+          ra: s.recentGames.reduce((a, g) => a + g.ra, 0) / Math.max(1, s.recentGames.length),
+          sb: s.recentGames.reduce((a, g) => a + g.sb, 0) / Math.max(1, s.recentGames.length),
+          threesAvg: s.recentGames.reduce((a, g) => a + g.threes, 0) / Math.max(1, s.recentGames.length),
+          recentGames: s.recentGames,
+        };
+        updateNbaProp();
+        getEl('prop-lab').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
-      if (builderLegs.every((l) => l.singleOdds && l.singleOdds > 1)) {
-        const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds as number), 1);
-        getInput('builder-offered-odds').value = prod.toFixed(2);
-      }
-      updateBetBuilder();
-    });
 
-    btns.appendChild(graphBtn);
-    btns.appendChild(addBtn);
-    row.appendChild(left);
-    row.appendChild(btns);
-    listEl.appendChild(row);
+      const addBtn = card.querySelector<HTMLButtonElement>('.btn-prop-add');
+      addBtn?.addEventListener('click', () => {
+        builderLegs.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          label: `${s.playerName} ${s.side} ${s.line} ${s.marketLabel}`,
+          modelProb: s.modelProb,
+          singleOdds: fairOdds,
+        });
+        if (builderLegs.every((l) => l.singleOdds && l.singleOdds > 1)) {
+          const prod = builderLegs.reduce((acc, l) => acc * (l.singleOdds as number), 1);
+          getInput('builder-offered-odds').value = prod.toFixed(2);
+        }
+        updateBetBuilder();
+      });
+
+      col.appendChild(card);
+    }
+
+    listEl.appendChild(col);
   }
 }
 
@@ -1315,21 +1947,37 @@ function loadSuggestedSlip(legCount: 3 | 4): void {
     getSelect('prop-market').value = top.market;
     getInput('prop-season-avg').value = top.seasonAvg.toFixed(1);
     getInput('prop-line').value = top.line.toFixed(1);
+    currentNbaPlayerMeta = nbaRosterPlayersById.get(top.athleteId) ?? {
+      id: top.athleteId,
+      name: top.playerName,
+      headshot: nbaHeadshotFallbackUrl(top.athleteId),
+    };
     currentNbaPlayerStats = {
       athleteId: top.athleteId,
+      name: top.playerName,
+      headshot: currentNbaPlayerMeta.headshot,
+      teamAbbr: currentNbaPlayerMeta.teamAbbr,
+      teamName: currentNbaPlayerMeta.teamName,
+      teamLogo: currentNbaPlayerMeta.teamLogo,
+      position: currentNbaPlayerMeta.position,
+      displayHeight: currentNbaPlayerMeta.displayHeight,
+      age: currentNbaPlayerMeta.age,
       gp: top.l10Total,
       min: top.recentGames.reduce((a, g) => a + g.min, 0) / Math.max(1, top.recentGames.length),
-      pts: top.seasonAvg,
-      reb: top.seasonAvg,
-      ast: top.seasonAvg,
-      stl: 0,
-      blk: 0,
+      pts: top.recentGames.reduce((a, g) => a + g.pts, 0) / Math.max(1, top.recentGames.length),
+      reb: top.recentGames.reduce((a, g) => a + g.reb, 0) / Math.max(1, top.recentGames.length),
+      ast: top.recentGames.reduce((a, g) => a + g.ast, 0) / Math.max(1, top.recentGames.length),
+      stl: top.recentGames.reduce((a, g) => a + g.stl, 0) / Math.max(1, top.recentGames.length),
+      blk: top.recentGames.reduce((a, g) => a + g.blk, 0) / Math.max(1, top.recentGames.length),
+      to: top.recentGames.reduce((a, g) => a + g.to, 0) / Math.max(1, top.recentGames.length),
       fgPct: 0,
       threePct: 0,
-      pra: top.seasonAvg,
-      pr: top.seasonAvg,
-      pa: top.seasonAvg,
-      threesAvg: top.seasonAvg,
+      pra: top.recentGames.reduce((a, g) => a + g.pra, 0) / Math.max(1, top.recentGames.length),
+      pr: top.recentGames.reduce((a, g) => a + g.pr, 0) / Math.max(1, top.recentGames.length),
+      pa: top.recentGames.reduce((a, g) => a + g.pa, 0) / Math.max(1, top.recentGames.length),
+      ra: top.recentGames.reduce((a, g) => a + g.ra, 0) / Math.max(1, top.recentGames.length),
+      sb: top.recentGames.reduce((a, g) => a + g.sb, 0) / Math.max(1, top.recentGames.length),
+      threesAvg: top.recentGames.reduce((a, g) => a + g.threes, 0) / Math.max(1, top.recentGames.length),
       recentGames: top.recentGames,
     };
     updateNbaProp();
@@ -1346,11 +1994,20 @@ async function loadNbaPropSuggestions(teamIds: string[]): Promise<void> {
 
   try {
     const res = await fetch(`/api/nba/suggestions?teamIds=${encodeURIComponent(teamIds.join(','))}`);
-    const payload = (await res.json()) as { suggestions?: NbaPropSuggestion[]; error?: string };
+    const payload = (await res.json()) as {
+      suggestions?: NbaPropSuggestion[];
+      byTeam?: NbaTeamPropGroup[];
+      error?: string;
+    };
     if (!res.ok || !payload.suggestions) throw new Error(payload.error || 'Failed to load suggestions');
 
     propSuggestionsCache = payload.suggestions;
-    statusEl.textContent = `${propSuggestionsCache.length} ranked props ready`;
+    propSuggestionsByTeamCache = Array.isArray(payload.byTeam) ? payload.byTeam : [];
+    const totalPlayers = propSuggestionsByTeamCache.reduce((acc, g) => acc + g.players.length, 0);
+    statusEl.textContent =
+      propSuggestionsByTeamCache.length > 0
+        ? `${totalPlayers} players across ${propSuggestionsByTeamCache.length} ${propSuggestionsByTeamCache.length === 1 ? 'team' : 'teams'}`
+        : `${propSuggestionsCache.length} ranked props ready`;
     renderPropSuggestions();
   } catch (err) {
     statusEl.textContent = 'Suggestions unavailable';
@@ -1492,6 +2149,9 @@ async function loadMatchupRosters(match: LiveMatch): Promise<void> {
     ]);
     const awayPlayers: NbaRosterPlayer[] = Array.isArray(awayRes.players) ? awayRes.players : [];
     const homePlayers: NbaRosterPlayer[] = Array.isArray(homeRes.players) ? homeRes.players : [];
+    for (const p of [...awayPlayers, ...homePlayers]) {
+      nbaRosterPlayersById.set(p.id, p);
+    }
 
     syncPlayerNameDropdown([
       { label: `Away: ${match.awayTeamName}`, players: awayPlayers },
@@ -1600,6 +2260,30 @@ async function loadNbaPropTeams(forceRefresh = false): Promise<void> {
       hour12: true,
     });
     statusEl.textContent = `${nbaMatchesCache.length} games • ${nbaTeamsCache.length} teams • ${timeStr} PHT`;
+
+    // Auto-select the first live or upcoming NBA game so 3-5 player picks per team load immediately
+    if (!selectedPropMatch && nbaMatchesCache.length > 0) {
+      const firstMatch = nbaMatchesCache.find((m) => m.state === 'in') ?? nbaMatchesCache.find((m) => m.state === 'pre') ?? nbaMatchesCache[0];
+      if (firstMatch) {
+        selectedPropMatchId = firstMatch.id;
+        selectedPropMatch = firstMatch;
+        const switchWrap = getEl('prop-matchup-switch');
+        const awayBtn = getEl('prop-pick-away');
+        const homeBtn = getEl('prop-pick-home');
+        awayBtn.textContent = `Away: ${firstMatch.awayTeamName}`;
+        homeBtn.textContent = `Home: ${firstMatch.homeTeamName}`;
+        awayBtn.classList.remove('active');
+        homeBtn.classList.add('active');
+        switchWrap.classList.remove('hidden');
+
+        getSelect('prop-nba-team').value = firstMatch.homeTeamId;
+        updatePropGameMarkets(true);
+        void loadNbaRoster(firstMatch.homeTeamId);
+        void loadMatchupRosters(firstMatch);
+        void loadNbaPropSuggestions([firstMatch.awayTeamId, firstMatch.homeTeamId]);
+        renderPropMatchStrip();
+      }
+    }
   } catch (err) {
     statusEl.textContent = 'Live NBA data unavailable';
     errorEl.textContent = err instanceof Error ? err.message : 'Unable to load NBA live data.';
@@ -1632,6 +2316,7 @@ async function loadNbaRoster(teamId: string): Promise<void> {
 
     playerSel.innerHTML = '<option value="">Select Active Player...</option>';
     for (const p of payload.players) {
+      nbaRosterPlayersById.set(p.id, p);
       const opt = document.createElement('option');
       opt.value = p.id;
       const inj = p.injuryStatus ? ` [${p.injuryStatus}]` : '';
@@ -1653,7 +2338,11 @@ async function loadNbaRoster(teamId: string): Promise<void> {
   }
 }
 
-async function loadNbaPlayer(athleteId: string, playerName: string): Promise<void> {
+async function loadNbaPlayer(
+  athleteId: string,
+  playerName: string,
+  metaOverride?: Partial<NbaRosterPlayer>,
+): Promise<void> {
   const statusEl = getEl('prop-live-status');
   const errorEl = getEl('prop-live-error');
   const stripEl = getEl('prop-player-stats-strip');
@@ -1662,11 +2351,19 @@ async function loadNbaPlayer(athleteId: string, playerName: string): Promise<voi
   if (!athleteId) {
     stripEl.classList.add('hidden');
     currentNbaPlayerStats = null;
+    currentNbaPlayerMeta = null;
+    renderPropLabHeader();
     return;
   }
 
+  currentNbaPlayerMeta = metaOverride ?? nbaRosterPlayersById.get(athleteId) ?? {
+    id: athleteId,
+    name: playerName,
+    headshot: nbaHeadshotFallbackUrl(athleteId),
+  };
   getInput('prop-player-name').value = playerName;
   statusEl.textContent = `Loading ${playerName} stats...`;
+  renderPropLabHeader();
 
   try {
     const res = await fetch(`/api/nba/player?athleteId=${encodeURIComponent(athleteId)}`);
@@ -1749,6 +2446,7 @@ function updateNbaProp(): void {
   renderRows(getEl('prop-table-body'), group.rows);
   renderProjectionAnalysisCard(res);
   renderPlayerPropChart();
+  renderPropLabHeader();
 }
 
 function addCurrentPropToBuilder(side: 'Over' | 'Under'): void {
@@ -1968,6 +2666,82 @@ document.addEventListener('DOMContentLoaded', () => {
   getEl('bb-refresh-live').addEventListener('click', () => void loadLiveLeague('basketball', true));
 
   getEl('prop-refresh-live').addEventListener('click', () => void loadNbaPropTeams(true));
+
+  // Global NBA Player Search
+  const nbaSearchInput = getInput('nba-player-search');
+  const nbaSearchClear = getEl('nba-player-search-clear');
+  nbaSearchInput.addEventListener('input', () => {
+    const val = nbaSearchInput.value;
+    nbaSearchClear.classList.toggle('hidden', val.trim().length === 0);
+    if (nbaPlayerSearchTimer !== null) window.clearTimeout(nbaPlayerSearchTimer);
+    nbaPlayerSearchTimer = window.setTimeout(() => {
+      void runGlobalNbaPlayerSearch(val);
+    }, 220);
+  });
+  nbaSearchInput.addEventListener('focus', () => {
+    if (nbaSearchInput.value.trim().length >= 2 && nbaSearchResultsCache.length > 0) {
+      getEl('nba-player-search-results').classList.remove('hidden');
+      nbaSearchInput.setAttribute('aria-expanded', 'true');
+    }
+  });
+  nbaSearchInput.addEventListener('keydown', (ev) => {
+    const box = getEl('nba-player-search-results');
+    if (box.classList.contains('hidden')) return;
+    const items = box.querySelectorAll<HTMLButtonElement>('.nba-search-item');
+    if (ev.key === 'Escape') {
+      closeNbaSearchDropdown();
+      return;
+    }
+    if (items.length === 0) return;
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      nbaSearchHighlightIdx = (nbaSearchHighlightIdx + 1) % items.length;
+      items.forEach((el, i) => el.classList.toggle('active', i === nbaSearchHighlightIdx));
+      items[nbaSearchHighlightIdx]?.scrollIntoView({ block: 'nearest' });
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      nbaSearchHighlightIdx = (nbaSearchHighlightIdx - 1 + items.length) % items.length;
+      items.forEach((el, i) => el.classList.toggle('active', i === nbaSearchHighlightIdx));
+      items[nbaSearchHighlightIdx]?.scrollIntoView({ block: 'nearest' });
+    } else if (ev.key === 'Enter' && nbaSearchHighlightIdx >= 0) {
+      ev.preventDefault();
+      const chosen = nbaSearchResultsCache[nbaSearchHighlightIdx];
+      if (chosen) selectNbaSearchPlayer(chosen);
+    }
+  });
+  nbaSearchClear.addEventListener('click', () => {
+    nbaSearchInput.value = '';
+    nbaSearchClear.classList.add('hidden');
+    closeNbaSearchDropdown();
+    nbaSearchInput.focus();
+  });
+  document.addEventListener('click', (ev) => {
+    const wrap = document.getElementById('nba-player-search-wrap');
+    if (wrap && ev.target instanceof Node && !wrap.contains(ev.target)) {
+      closeNbaSearchDropdown();
+    }
+  });
+
+  // Prop Lab Market Tabs & Scroll Buttons
+  const propMarketTrack = getEl('prop-lab-market-tabs');
+  propMarketTrack.querySelectorAll<HTMLButtonElement>('.prop-lab-market-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mkt = btn.dataset.market as NbaPropMarket | undefined;
+      if (!mkt) return;
+      getSelect('prop-market').value = mkt;
+      if (currentNbaPlayerStats) {
+        applyPlayerStatToMarket();
+      } else {
+        updateNbaProp();
+      }
+    });
+  });
+  getEl('prop-lab-scroll-left').addEventListener('click', () => {
+    propMarketTrack.scrollBy({ left: -220, behavior: 'smooth' });
+  });
+  getEl('prop-lab-scroll-right').addEventListener('click', () => {
+    propMarketTrack.scrollBy({ left: 220, behavior: 'smooth' });
+  });
   getEl('prop-pick-away').addEventListener('click', () => {
     if (!selectedPropMatch) return;
     getEl('prop-pick-away').classList.add('active');
@@ -1994,6 +2768,7 @@ document.addEventListener('DOMContentLoaded', () => {
     getEl('chart-window-l5').classList.remove('active');
     getEl('chart-window-l5').setAttribute('aria-pressed', 'false');
     renderPlayerPropChart();
+    renderPropLabHeader();
   });
   getEl('chart-window-l5').addEventListener('click', () => {
     propChartWindow = 5;
@@ -2002,6 +2777,7 @@ document.addEventListener('DOMContentLoaded', () => {
     getEl('chart-window-l10').classList.remove('active');
     getEl('chart-window-l10').setAttribute('aria-pressed', 'false');
     renderPlayerPropChart();
+    renderPropLabHeader();
   });
   const setPropSort = (mode: 'edge' | 'hit' | 'l5'): void => {
     propSortMode = mode;
@@ -2112,9 +2888,34 @@ document.addEventListener('DOMContentLoaded', () => {
     el.addEventListener('change', updateActive);
   });
 
+  const bindSportPicksControls = (sport: SportKey): void => {
+    const prefix = sport === 'football' ? 'fb' : 'bb';
+    const modes: Array<{ id: string; mode: PicksFilterMode }> = [
+      { id: `${prefix}-picks-all`, mode: 'all' },
+      { id: `${prefix}-picks-live`, mode: 'live' },
+      { id: `${prefix}-picks-upcoming`, mode: 'upcoming' },
+      { id: `${prefix}-picks-ev`, mode: 'ev' },
+    ];
+    for (const m of modes) {
+      getEl(m.id).addEventListener('click', () => {
+        sportPicksState[sport].filter = m.mode;
+        for (const other of modes) {
+          const isAct = other.mode === m.mode;
+          getEl(other.id).classList.toggle('active', isAct);
+          getEl(other.id).setAttribute('aria-pressed', String(isAct));
+        }
+        renderSportPicks(sport);
+      });
+    }
+    getEl(`${prefix}-picks-refresh`).addEventListener('click', () => void loadSportPicks(sport, true));
+  };
+  bindSportPicksControls('football');
+  bindSportPicksControls('basketball');
+
   updateFootball();
   updateBasketball();
   updateNbaProp();
   updateBetBuilder();
   void loadLiveLeague('football');
+  void loadSportPicks('football');
 });

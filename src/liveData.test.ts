@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildBasketballMatchSuggestions,
+  buildFootballMatchSuggestions,
   buildSuggestionsFromPlayer,
   formatPhilippineTime,
+  groupPropSuggestionsByTeam,
   parseEspnNbaGameLog,
   parseEspnNbaPlayerStats,
   parseEspnNbaRoster,
@@ -124,10 +127,18 @@ test('parseEspnScoreboard extracts live and scheduled matches in PHT', () => {
   assert.ok((formatPhilippineTime('2026-12-10T00:00:00Z') ?? '').includes('8:00 AM PHT'));
 });
 
-test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster and season averages', () => {
+test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster, headshots, vitals, and season averages', () => {
   const roster = parseEspnNbaRoster({
+    team: { id: '9', abbreviation: 'GSW', displayName: 'Golden State Warriors' },
     athletes: [
-      { id: '2', displayName: 'Jaylen Brown', position: { abbreviation: 'SG' }, jersey: '7' },
+      {
+        id: '6430',
+        displayName: 'Jimmy Butler III',
+        position: { abbreviation: 'F' },
+        jersey: '10',
+        displayHeight: `6' 7"`,
+        age: 37,
+      },
       {
         id: '1',
         displayName: 'Derrick White',
@@ -140,15 +151,20 @@ test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster and s
   assert.equal(roster.length, 2);
   assert.equal(roster[0].name, 'Derrick White');
   assert.equal(roster[0].injuryStatus, 'Day-To-Day');
+  assert.equal(roster[1].name, 'Jimmy Butler III');
+  assert.ok(roster[1].headshot.includes('/6430.png'));
+  assert.equal(roster[1].teamAbbr, 'GSW');
+  assert.ok((roster[1].teamLogo ?? '').includes('/gsw.png'));
+  assert.equal(roster[1].age, 37);
 
   const stats = parseEspnNbaPlayerStats(
     {
       statistics: {
-        labels: ['GP', 'MIN', 'FG%', '3P%', 'REB', 'AST', 'STL', 'BLK', 'PTS'],
+        labels: ['GP', 'MIN', 'FG%', '3P%', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PTS'],
         splits: [
           {
             displayName: 'Regular Season',
-            stats: ['22', '34.8', '47.5', '38.1', '7.2', '6.7', '1.0', '0.7', '26.3'],
+            stats: ['22', '34.8', '47.5', '38.1', '7.2', '6.7', '1.0', '0.7', '2.1', '26.3'],
           },
         ],
       },
@@ -157,9 +173,13 @@ test('parseEspnNbaRoster and parseEspnNbaPlayerStats extract active roster and s
   );
   assert.ok(stats !== null);
   assert.equal(stats.pts, 26.3);
+  assert.equal(stats.to, 2.1);
   assert.equal(stats.pra, 40.2);
   assert.equal(stats.pr, 33.5);
   assert.equal(stats.pa, 33.0);
+  assert.equal(stats.ra, 13.9);
+  assert.equal(stats.sb, 1.7);
+  assert.ok((stats.headshot ?? '').includes('/4065648.png'));
 });
 
 test('parseEspnNbaGameLog and buildSuggestionsFromPlayer compute L10/L5 hit rates and edges', () => {
@@ -205,11 +225,14 @@ test('parseEspnNbaGameLog and buildSuggestionsFromPlayer compute L10/L5 hit rate
       ast: 5.8,
       stl: 1.0,
       blk: 0.5,
+      to: 2.0,
       fgPct: 50,
       threePct: 40,
       pra: 37.3,
       pr: 31.5,
       pa: 30.3,
+      ra: 12.8,
+      sb: 1.5,
       threesAvg: 3.0,
       recentGames: log,
     },
@@ -219,4 +242,73 @@ test('parseEspnNbaGameLog and buildSuggestionsFromPlayer compute L10/L5 hit rate
   assert.ok(ptsPick !== undefined);
   assert.equal(ptsPick.l10Total, 4);
   assert.equal(ptsPick.l10Hits, 3);
+
+  const grouped = groupPropSuggestionsByTeam(suggestions, ['2'], 5);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].teamId, '2');
+  assert.equal(grouped[0].players.length, 1);
+});
+
+test('buildFootballMatchSuggestions and buildBasketballMatchSuggestions rank live and upcoming picks', () => {
+  const fbPicks = buildFootballMatchSuggestions({
+    sport: 'football',
+    league: 'eng.1',
+    leagueName: 'Premier League (ENG)',
+    updatedAt: '2026-12-10T00:00:00Z',
+    leagueAvgScored: 1.4,
+    teams: [
+      { id: '1', name: 'Arsenal', shortName: 'Arsenal', record: '10-2-1', gamesPlayed: 13, avgScored: 2.3, avgAllowed: 0.7 },
+      { id: '2', name: 'Southampton', shortName: 'Southampton', record: '2-3-8', gamesPlayed: 13, avgScored: 0.8, avgAllowed: 2.1 },
+    ],
+    matches: [
+      {
+        id: 'm1',
+        shortName: 'Arsenal vs Southampton',
+        statusText: "60'",
+        state: 'in',
+        liveMinute: 60,
+        homeTeamId: '1',
+        homeTeamName: 'Arsenal',
+        homeScore: '1',
+        awayTeamId: '2',
+        awayTeamName: 'Southampton',
+        awayScore: '0',
+        odds: { homeDecimal: 1.45, drawDecimal: 4.5, awayDecimal: 8.0, overUnderLine: 2.5, homeSpread: null },
+      },
+    ],
+  });
+  assert.equal(fbPicks.length, 1);
+  assert.equal(fbPicks[0].state, 'in');
+  assert.ok(fbPicks[0].modelProb > 0.5);
+
+  const bbPicks = buildBasketballMatchSuggestions({
+    sport: 'basketball',
+    league: 'nba',
+    leagueName: 'NBA',
+    updatedAt: '2026-12-10T00:00:00Z',
+    leagueAvgScored: 113.5,
+    teams: [
+      { id: '2', name: 'Boston Celtics', shortName: 'Celtics', record: '20-4', gamesPlayed: 24, avgScored: 121.0, avgAllowed: 108.0 },
+      { id: '30', name: 'Charlotte Hornets', shortName: 'Hornets', record: '6-18', gamesPlayed: 24, avgScored: 106.0, avgAllowed: 119.0 },
+    ],
+    matches: [
+      {
+        id: 'm2',
+        shortName: 'Celtics vs Hornets',
+        statusText: '8:00 PM PHT',
+        state: 'pre',
+        liveMinute: 0,
+        homeTeamId: '2',
+        homeTeamName: 'Boston Celtics',
+        homeScore: '0',
+        awayTeamId: '30',
+        awayTeamName: 'Charlotte Hornets',
+        awayScore: '0',
+        odds: { homeDecimal: 1.35, drawDecimal: null, awayDecimal: 3.4, overUnderLine: 224.5, homeSpread: -9.5 },
+      },
+    ],
+  });
+  assert.equal(bbPicks.length, 1);
+  assert.equal(bbPicks[0].sport, 'basketball');
+  assert.ok(bbPicks[0].pickLabel.length > 0);
 });

@@ -1012,3 +1012,840 @@ th {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+   NBA GLOBAL PLAYER SEARCH & PROP LAB HEADER
+   ============================================================ */
+.nba-player-search-wrap {
+  position: relative;
+  margin-bottom: 0.9rem;
+}
+
+.nba-search-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+
+.nba-search-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nba-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+#nba-player-search {
+  padding: 0.62rem 2.25rem 0.62rem 2.35rem;
+  background: #0a0e0c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  color: #f8fafc;
+  font-size: 0.92rem;
+}
+
+#nba-player-search:focus {
+  border-color: var(--accent);
+}
+
+.nba-search-clear {
+  position: absolute;
+  right: 0.5rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.2rem 0.45rem;
+  border-radius: 4px;
+}
+
+.nba-search-clear:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nba-search-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #0d1311;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 0.35rem;
+}
+
+.nba-search-item {
+  width: 100%;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.nba-search-item:hover,
+.nba-search-item.active {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.nba-search-item-left {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.nba-search-avatar-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
+.nba-search-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: top;
+  background: #1a2220;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.nba-search-team-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  background: #0a0e0c;
+  border-radius: 999px;
+  padding: 1px;
+}
+
+.nba-search-name {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nba-search-sub {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.nba-search-item-right {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.nba-search-team-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.nba-search-status-msg {
+  padding: 0.7rem 0.8rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+/* Prop Lab Dark Header (#0A0E0C) */
+.prop-lab-card {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0a0e0c;
+  padding: 0.65rem 1rem 0.95rem;
+  margin-bottom: 0.95rem;
+}
+
+.prop-lab-markets-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin: -0.65rem -1rem 0.85rem;
+  padding: 0.25rem 0.6rem 0.1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.prop-lab-scroll-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+
+.prop-lab-scroll-btn:hover {
+  color: #ffffff;
+}
+
+.prop-lab-market-track {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 1.15rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.prop-lab-market-track::-webkit-scrollbar {
+  display: none;
+}
+
+.prop-lab-market-tab {
+  position: relative;
+  flex-shrink: 0;
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0.5rem 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.42);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.prop-lab-market-tab:hover {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.prop-lab-market-tab.active {
+  color: #ffffff;
+}
+
+.prop-lab-market-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: #ffffff;
+}
+
+.prop-lab-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+}
+
+.prop-lab-player-block {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  min-width: 0;
+  flex: 1 1 290px;
+}
+
+.prop-lab-portrait {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+}
+
+.prop-lab-headshot {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: top;
+  background: #171f1c;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.prop-lab-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1b2823 0%, #101815 100%);
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.25rem;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.prop-lab-team-logo {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75));
+}
+
+.prop-lab-identity {
+  min-width: 0;
+  flex: 1;
+}
+
+.prop-lab-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.prop-lab-player-name {
+  margin: 0;
+  font-size: clamp(1.3rem, 2.2vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: #ffffff;
+}
+
+.prop-lab-injury-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(237, 32, 36, 0.18);
+  color: #ff6b6b;
+  border: 1px solid rgba(237, 32, 36, 0.4);
+}
+
+.prop-lab-vitals {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.52);
+  letter-spacing: 0.02em;
+}
+
+.prop-lab-matchup-meta {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.prop-lab-stats-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.25rem;
+  flex: 2 1 480px;
+  min-width: 0;
+}
+
+.prop-lab-stat-strip {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  overflow-x: auto;
+  padding: 0.2rem 0.25rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  scrollbar-width: none;
+}
+
+.prop-lab-stat-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.prop-lab-stat-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: 1;
+  min-width: 44px;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 0.25rem 0.2rem;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+
+.prop-lab-stat-col:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.prop-lab-stat-col.secondary {
+  opacity: 0.72;
+}
+
+.prop-lab-stat-col.divider {
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding-left: 1.1rem;
+  border-radius: 0;
+}
+
+.prop-lab-stat-lbl {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.prop-lab-stat-col.active .prop-lab-stat-lbl {
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(255, 255, 255, 0.65);
+}
+
+.prop-lab-stat-val {
+  margin-top: 0.42rem;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.prop-lab-stat-col.active .prop-lab-stat-val {
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.prop-lab-stat-col.secondary .prop-lab-stat-val {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.prop-lab-delta-pill {
+  margin-top: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 999px;
+  padding: 3px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.prop-lab-delta-pill.up {
+  color: rgb(22, 211, 79);
+  background-color: rgba(22, 211, 79, 0.14);
+}
+
+.prop-lab-delta-pill.down {
+  color: rgb(237, 32, 36);
+  background-color: rgba(237, 32, 36, 0.16);
+}
+
+.prop-lab-delta-pill.flat {
+  color: rgba(255, 255, 255, 0.6);
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.prop-lab-right-summary {
+  flex-shrink: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  padding-left: 1rem;
+}
+
+.prop-lab-hitrate-box {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.prop-lab-hitrate-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.prop-lab-hitrate-val {
+  margin-top: 0.25rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.prop-lab-hitrate-val strong {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #16d34f;
+}
+
+.prop-lab-hitrate-frac {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.prop-lab-hitrate-sub {
+  margin-top: 0.28rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .prop-lab-portrait {
+    width: 60px;
+    height: 60px;
+  }
+  .prop-lab-team-logo {
+    width: 28px;
+    height: 28px;
+  }
+  .prop-lab-right-summary {
+    border-left: none;
+    padding-left: 0;
+  }
+  .prop-lab-stat-col.divider {
+    border-left: none;
+    padding-left: 0.2rem;
+  }
+}
+
+/* ============================================================
+   TOP LIVE & UPCOMING BET PICKS BOARD (FOOTBALL & BASKETBALL)
+   ============================================================ */
+.picks-board-card {
+  margin-bottom: 1rem;
+  background: linear-gradient(180deg, #0d1626 0%, var(--surface) 100%);
+  border-color: rgba(56, 189, 248, 0.25);
+}
+
+.picks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 0.7rem;
+}
+
+.pick-card {
+  background: #0a0f18;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.pick-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.pick-card.is-live {
+  border-color: rgba(248, 113, 113, 0.42);
+  background: linear-gradient(180deg, rgba(248, 113, 113, 0.07) 0%, #0a0f18 55%);
+}
+
+.pick-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.pick-league-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+}
+
+.pick-verdict-pill {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pick-verdict-pill.live-val {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+
+.pick-verdict-pill.val-bet {
+  background: rgba(22, 211, 79, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.pick-verdict-pill.lean {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.pick-matchup {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pick-score-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.14);
+  padding: 0.12rem 0.42rem;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.pick-rec-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: rgba(22, 211, 79, 0.08);
+  border: 1px solid rgba(22, 211, 79, 0.28);
+  border-radius: 8px;
+  padding: 0.45rem 0.65rem;
+}
+
+.pick-rec-label {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.pick-rec-market {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #4ade80;
+}
+
+.pick-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.pick-metrics span {
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.16rem 0.42rem;
+  border-radius: 5px;
+}
+
+.pick-metrics span.pos {
+  color: #4ade80;
+  background: rgba(22, 211, 79, 0.14);
+  font-weight: 700;
+}
+
+.pick-summary {
+  margin: 0;
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.55);
+  line-height: 1.35;
+}
+
+.pick-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.25rem;
+}
+
+.pick-time {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.pick-time.live {
+  color: #f87171;
+  font-weight: 700;
+}
+
+/* ============================================================
+   NBA 3-5 PLAYERS PER TEAM PROP SUGGESTIONS BOARD
+   ============================================================ */
+.team-props-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0.85rem;
+}
+
+.team-prop-col {
+  background: #0a0e0c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.team-prop-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.team-prop-col-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.team-prop-col-logo {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.team-prop-col-title strong {
+  font-size: 0.92rem;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-prop-player-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  transition: border-color 0.14s ease;
+}
+
+.team-prop-player-card:hover {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.team-prop-player-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.team-prop-player-left {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.team-prop-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: top;
+  background: #171f1c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.team-prop-name {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-prop-pick {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #4ade80;
+}
+
+.team-prop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
