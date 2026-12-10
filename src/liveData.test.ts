@@ -4,8 +4,11 @@ import {
   buildBasketballMatchSuggestions,
   buildFootballMatchSuggestions,
   buildSuggestionsFromPlayer,
+  fetchLeagueLiveData,
   formatPhilippineTime,
   groupPropSuggestionsByTeam,
+  parseApiSportsBasketballEnrichedGame,
+  parseApiSportsBasketballGames,
   parseEspnNbaGameLog,
   parseEspnNbaPlayerStats,
   parseEspnNbaRoster,
@@ -475,4 +478,56 @@ test('parseEspnSummaryToEnrichedGame maps live basketball stats, period scores, 
   assert.deepEqual(game.stats?.turnovers, [9, 12]);
   assert.deepEqual(game.stats?.fouls, [15, 18]);
   assert.equal(game.recentEvents?.[0]?.time, 'Q4 8:30');
+});
+
+test('PBA, KBL, and JBL leagues load full team directories and parse API-Sports games', async () => {
+  const [pba, kbl, jbl] = await Promise.all([
+    fetchLeagueLiveData('basketball', 'pba'),
+    fetchLeagueLiveData('basketball', 'kbl'),
+    fetchLeagueLiveData('basketball', 'jbl'),
+  ]);
+  assert.equal(pba.teams.length, 12);
+  assert.equal(kbl.teams.length, 10);
+  assert.equal(jbl.teams.length, 14);
+  assert.ok(pba.teams.some((t) => t.name.includes('Ginebra')));
+  assert.ok(kbl.teams.some((t) => t.name.includes('Seoul SK')));
+  assert.ok(jbl.teams.some((t) => t.name.includes('Ryukyu')));
+
+  const parsedGames = parseApiSportsBasketballGames([
+    {
+      id: 9001,
+      date: '2026-12-10T11:30:00+00:00',
+      status: { long: 'Quarter 3', short: 'Q3', timer: '04:12' },
+      teams: {
+        home: { id: 101, name: 'Barangay Ginebra San Miguel', logo: 'https://logo/gsm.png' },
+        away: { id: 102, name: 'San Miguel Beermen', logo: 'https://logo/smb.png' },
+      },
+      scores: {
+        home: { quarter_1: 24, quarter_2: 26, quarter_3: 18, total: 68 },
+        away: { quarter_1: 22, quarter_2: 25, quarter_3: 16, total: 63 },
+      },
+    },
+  ]);
+  assert.equal(parsedGames.length, 1);
+  assert.equal(parsedGames[0].state, 'in');
+  assert.equal(parsedGames[0].homeScore, '68');
+
+  const enriched = parseApiSportsBasketballEnrichedGame(
+    {
+      id: 9001,
+      status: { long: 'Quarter 3', short: 'Q3', timer: '04:12' },
+      teams: {
+        home: { id: 101, name: 'Barangay Ginebra San Miguel', logo: 'https://logo/gsm.png' },
+        away: { id: 102, name: 'San Miguel Beermen', logo: 'https://logo/smb.png' },
+      },
+      scores: {
+        home: { quarter_1: 24, quarter_2: 26, quarter_3: 18, total: 68 },
+        away: { quarter_1: 22, quarter_2: 25, quarter_3: 16, total: 63 },
+      },
+    },
+    'pba',
+  );
+  assert.equal(enriched.status, 'live');
+  assert.deepEqual(enriched.home.periodScores, [24, 26, 18]);
+  assert.deepEqual(enriched.sources, ['api-sports']);
 });

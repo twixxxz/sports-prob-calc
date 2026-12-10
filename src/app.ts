@@ -365,6 +365,28 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
         updateFootball();
       }
     } else {
+      // League-calibrated defaults (48-min NBA/PBA vs 40-min KBL/JBL/EuroLeague/NBL)
+      if (league === 'pba') {
+        getInput('bb-hca').value = '1.0';
+        getInput('bb-margin-std').value = '11.0';
+        getInput('bb-total-std').value = '16.5';
+        getInput('bb-total-line').value = '196.5';
+      } else if (league === 'kbl' || league === 'jbl' || league === 'euroleague') {
+        getInput('bb-hca').value = '2.5';
+        getInput('bb-margin-std').value = '10.0';
+        getInput('bb-total-std').value = '14.5';
+        getInput('bb-total-line').value = league === 'kbl' ? '159.5' : '162.5';
+      } else if (league === 'nbl') {
+        getInput('bb-hca').value = '2.5';
+        getInput('bb-margin-std').value = '10.5';
+        getInput('bb-total-std').value = '15.5';
+        getInput('bb-total-line').value = '184.5';
+      } else if (league === 'nba') {
+        getInput('bb-hca').value = '3.0';
+        getInput('bb-margin-std').value = '11.5';
+        getInput('bb-total-std').value = '18.0';
+      }
+
       const updatedMatch =
         (prevMatchId ? payload.matches.find((m) => m.id === prevMatchId) : null) ??
         payload.matches.find((m) => m.state === 'in') ??
@@ -374,11 +396,22 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
         liveState.basketball.selectedMatchId = updatedMatch.id;
         getSelect('bb-home-team').value = updatedMatch.homeTeamId;
         getSelect('bb-away-team').value = updatedMatch.awayTeamId;
+        if (updatedMatch.odds?.overUnderLine) {
+          getInput('bb-total-line').value = String(updatedMatch.odds.overUnderLine);
+        }
+        if (updatedMatch.odds?.homeSpread !== null && updatedMatch.odds?.homeSpread !== undefined) {
+          getInput('bb-spread-line').value = String(updatedMatch.odds.homeSpread);
+        }
         applyBasketballTeams(updatedMatch.homeTeamId, updatedMatch.awayTeamId);
         void loadEnrichedLiveGame('basketball', league, updatedMatch.id, forceRefresh);
       } else {
         liveState.basketball.selectedMatchId = null;
         getEl('bb-enriched-game-card').classList.add('hidden');
+        if (payload.teams.length >= 2) {
+          getSelect('bb-home-team').value = payload.teams[0].id;
+          getSelect('bb-away-team').value = payload.teams[1].id;
+          applyBasketballTeams(payload.teams[0].id, payload.teams[1].id);
+        }
       }
     }
 

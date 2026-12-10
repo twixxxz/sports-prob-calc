@@ -376,7 +376,7 @@
           <div class="card-header">
             <div>
               <h2>Top Live &amp; Upcoming Basketball Bets</h2>
-              <p class="subtitle" style="margin-top: 0.15rem;">Auto-scanned across NBA, WNBA, NCAA, G League &amp; FIBA — ML, Spread &amp; Totals</p>
+              <p class="subtitle" style="margin-top: 0.15rem;">Auto-scanned across NBA, PBA, KBL, Japan B.League (JBL), NBL, EuroLeague &amp; FIBA — ML, Spread &amp; Totals</p>
             </div>
             <div class="live-toolbar">
               <div class="mode-toggle" role="group" aria-label="Basketball picks filter">
@@ -404,14 +404,23 @@
           </div>
           <div class="live-controls-grid">
             <label class="field">
-              <span>League (6 available)</span>
+              <span>League (11 available)</span>
               <select id="bb-league">
-                <option value="nba" selected>NBA</option>
-                <option value="wnba">WNBA</option>
-                <option value="mens-college-basketball">NCAA Men (D1)</option>
-                <option value="womens-college-basketball">NCAA Women (D1)</option>
-                <option value="nba-development">NBA G League</option>
-                <option value="fiba">FIBA International</option>
+                <optgroup label="Asian &amp; Local Leagues">
+                  <option value="pba">PBA (Philippines)</option>
+                  <option value="kbl">KBL (Korea)</option>
+                  <option value="jbl">B.League / JBL (Japan)</option>
+                </optgroup>
+                <optgroup label="Global &amp; US Leagues">
+                  <option value="nba" selected>NBA</option>
+                  <option value="nbl">NBL (Australia)</option>
+                  <option value="euroleague">EuroLeague</option>
+                  <option value="wnba">WNBA</option>
+                  <option value="mens-college-basketball">NCAA Men (D1)</option>
+                  <option value="womens-college-basketball">NCAA Women (D1)</option>
+                  <option value="nba-development">NBA G League</option>
+                  <option value="fiba">FIBA International</option>
+                </optgroup>
               </select>
             </label>
             <label class="field">

@@ -51,7 +51,10 @@ export interface LeagueLiveResponse {
   matches: LiveMatch[];
 }
 
-export const ALLOWED_LEAGUES: Record<SportKey, Record<string, { espnSport: string; label: string }>> = {
+export const ALLOWED_LEAGUES: Record<
+  SportKey,
+  Record<string, { espnSport: string; label: string; provider?: 'espn' | 'api-sports'; apiSportsLeagueId?: number }>
+> = {
   football: {
     // Top Europe
     'eng.1': { espnSport: 'soccer', label: 'Premier League (ENG)' },
@@ -89,6 +92,11 @@ export const ALLOWED_LEAGUES: Record<SportKey, Record<string, { espnSport: strin
   },
   basketball: {
     nba: { espnSport: 'basketball', label: 'NBA' },
+    pba: { espnSport: 'basketball', label: 'PBA (Philippines)', provider: 'api-sports', apiSportsLeagueId: 147 },
+    kbl: { espnSport: 'basketball', label: 'KBL (Korea)', provider: 'api-sports', apiSportsLeagueId: 65 },
+    jbl: { espnSport: 'basketball', label: 'B.League / JBL (Japan)', provider: 'api-sports', apiSportsLeagueId: 52 },
+    nbl: { espnSport: 'basketball', label: 'NBL (Australia)' },
+    euroleague: { espnSport: 'basketball', label: 'EuroLeague' },
     wnba: { espnSport: 'basketball', label: 'WNBA' },
     'mens-college-basketball': { espnSport: 'basketball', label: 'NCAA Men (D1)' },
     'womens-college-basketball': { espnSport: 'basketball', label: 'NCAA Women (D1)' },
@@ -389,6 +397,16 @@ export async function fetchLeagueLiveData(
   const cached = cache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > now) {
     return cached.data;
+  }
+
+  if (sport === 'basketball' && leagueMeta.provider === 'api-sports') {
+    const data = await fetchAsianBasketballLeagueData(
+      league,
+      leagueMeta.label,
+      leagueMeta.apiSportsLeagueId ?? 0,
+    );
+    cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, data });
+    return data;
   }
 
   const standingsPath = `/apis/v2/sports/${leagueMeta.espnSport}/${league}/standings`;
@@ -1221,6 +1239,11 @@ const TOP_FOOTBALL_SCAN_LEAGUES = [
 
 const TOP_BASKETBALL_SCAN_LEAGUES = [
   'nba',
+  'pba',
+  'kbl',
+  'jbl',
+  'nbl',
+  'euroleague',
   'wnba',
   'mens-college-basketball',
   'womens-college-basketball',
@@ -2037,6 +2060,17 @@ export async function fetchEnrichedLiveGame(
     return cached.data;
   }
 
+  if (sport === 'basketball' && leagueMeta.provider === 'api-sports') {
+    const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
+    if (!apiSportsKey) {
+      throw new Error(`Live match center for ${leagueMeta.label} requires API_SPORTS_KEY.`);
+    }
+    const enriched = await fetchApiSportsBasketballEnrichedGame(league, eventId, apiSportsKey);
+    const ttlMs = enriched.status === 'live' ? 20_000 : 90_000;
+    enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
+    return enriched;
+  }
+
   const summaryPath = `/apis/site/v2/sports/${leagueMeta.espnSport}/${league}/summary?event=${encodeURIComponent(eventId)}`;
   try {
     const payload = await fetchEspnJson<EspnSummaryPayload>(summaryPath);
@@ -2058,4 +2092,268 @@ export async function fetchEnrichedLiveGame(
     if (cached) return cached.data;
     throw err;
   }
+}
+
+// ============================================================================
+// Asian / Local Basketball Leagues (PBA, KBL, Japan B.League / JBL)
+// Built-in team baselines + live API-Sports Basketball integration when
+// API_SPORTS_KEY is configured.
+// ============================================================================
+
+const ASIAN_BASKETBALL_TEAMS: Record<string, LiveTeamStats[]> = {
+  pba: [
+    { id: 'pba-gsm', name: 'Barangay Ginebra San Miguel', shortName: 'Ginebra', record: 'PBA', gamesPlayed: 11, avgScored: 101.4, avgAllowed: 94.8 },
+    { id: 'pba-smb', name: 'San Miguel Beermen', shortName: 'San Miguel', record: 'PBA', gamesPlayed: 11, avgScored: 105.2, avgAllowed: 97.5 },
+    { id: 'pba-tnt', name: 'TNT Tropang Giga', shortName: 'TNT', record: 'PBA', gamesPlayed: 11, avgScored: 100.8, avgAllowed: 93.2 },
+    { id: 'pba-mer', name: 'Meralco Bolts', shortName: 'Meralco', record: 'PBA', gamesPlayed: 11, avgScored: 96.4, avgAllowed: 92.6 },
+    { id: 'pba-mag', name: 'Magnolia Chicken Timplados Hotshots', shortName: 'Magnolia', record: 'PBA', gamesPlayed: 11, avgScored: 97.8, avgAllowed: 93.9 },
+    { id: 'pba-ros', name: 'Rain or Shine Elasto Painters', shortName: 'Rain or Shine', record: 'PBA', gamesPlayed: 11, avgScored: 103.5, avgAllowed: 101.2 },
+    { id: 'pba-con', name: 'Converge FiberXers', shortName: 'Converge', record: 'PBA', gamesPlayed: 11, avgScored: 101.9, avgAllowed: 100.4 },
+    { id: 'pba-nlex', name: 'NLEX Road Warriors', shortName: 'NLEX', record: 'PBA', gamesPlayed: 11, avgScored: 98.2, avgAllowed: 98.7 },
+    { id: 'pba-np', name: 'NorthPort Batang Pier', shortName: 'NorthPort', record: 'PBA', gamesPlayed: 11, avgScored: 99.6, avgAllowed: 101.5 },
+    { id: 'pba-phx', name: 'Phoenix Fuel Masters', shortName: 'Phoenix', record: 'PBA', gamesPlayed: 11, avgScored: 95.3, avgAllowed: 100.8 },
+    { id: 'pba-bw', name: 'Blackwater Bossing', shortName: 'Blackwater', record: 'PBA', gamesPlayed: 11, avgScored: 93.1, avgAllowed: 102.4 },
+    { id: 'pba-tf', name: 'Terrafirma Dyip', shortName: 'Terrafirma', record: 'PBA', gamesPlayed: 11, avgScored: 91.8, avgAllowed: 104.2 },
+  ],
+  kbl: [
+    { id: 'kbl-sk', name: 'Seoul SK Knights', shortName: 'Seoul SK', record: 'KBL', gamesPlayed: 20, avgScored: 82.4, avgAllowed: 76.1 },
+    { id: 'kbl-lg', name: 'Changwon LG Sakers', shortName: 'Changwon LG', record: 'KBL', gamesPlayed: 20, avgScored: 80.8, avgAllowed: 75.5 },
+    { id: 'kbl-mob', name: 'Ulsan Hyundai Mobis Phoebus', shortName: 'Hyundai Mobis', record: 'KBL', gamesPlayed: 20, avgScored: 81.9, avgAllowed: 78.2 },
+    { id: 'kbl-db', name: 'Wonju DB Promy', shortName: 'Wonju DB', record: 'KBL', gamesPlayed: 20, avgScored: 83.2, avgAllowed: 79.4 },
+    { id: 'kbl-kt', name: 'Suwon KT Sonicboom', shortName: 'Suwon KT', record: 'KBL', gamesPlayed: 20, avgScored: 79.7, avgAllowed: 77.9 },
+    { id: 'kbl-kcc', name: 'Busan KCC Egis', shortName: 'Busan KCC', record: 'KBL', gamesPlayed: 20, avgScored: 81.5, avgAllowed: 80.3 },
+    { id: 'kbl-kogas', name: 'Daegu KOGAS Pegasus', shortName: 'Daegu KOGAS', record: 'KBL', gamesPlayed: 20, avgScored: 78.9, avgAllowed: 78.4 },
+    { id: 'kbl-jkj', name: 'Anyang Jung Kwan Jang Red Boosters', shortName: 'Anyang JKJ', record: 'KBL', gamesPlayed: 20, avgScored: 77.6, avgAllowed: 80.1 },
+    { id: 'kbl-sono', name: 'Goyang Sono Skygunners', shortName: 'Goyang Sono', record: 'KBL', gamesPlayed: 20, avgScored: 76.8, avgAllowed: 81.2 },
+    { id: 'kbl-sam', name: 'Seoul Samsung Thunders', shortName: 'Seoul Samsung', record: 'KBL', gamesPlayed: 20, avgScored: 75.4, avgAllowed: 82.6 },
+  ],
+  jbl: [
+    { id: 'jbl-ryu', name: 'Ryukyu Golden Kings', shortName: 'Ryukyu', record: 'B1', gamesPlayed: 20, avgScored: 83.1, avgAllowed: 75.8 },
+    { id: 'jbl-alv', name: 'Alvark Tokyo', shortName: 'Alvark Tokyo', record: 'B1', gamesPlayed: 20, avgScored: 82.5, avgAllowed: 74.9 },
+    { id: 'jbl-uts', name: 'Utsunomiya Brex', shortName: 'Utsunomiya', record: 'B1', gamesPlayed: 20, avgScored: 83.8, avgAllowed: 76.2 },
+    { id: 'jbl-chi', name: 'Chiba Jets', shortName: 'Chiba Jets', record: 'B1', gamesPlayed: 20, avgScored: 85.4, avgAllowed: 78.6 },
+    { id: 'jbl-san', name: 'San-en NeoPhoenix', shortName: 'San-en', record: 'B1', gamesPlayed: 20, avgScored: 86.2, avgAllowed: 79.4 },
+    { id: 'jbl-nag', name: 'Nagoya Diamond Dolphins', shortName: 'Nagoya DD', record: 'B1', gamesPlayed: 20, avgScored: 82.9, avgAllowed: 78.5 },
+    { id: 'jbl-hir', name: 'Hiroshima Dragonflies', shortName: 'Hiroshima', record: 'B1', gamesPlayed: 20, avgScored: 81.3, avgAllowed: 77.9 },
+    { id: 'jbl-shi', name: 'Shimane Susanoo Magic', shortName: 'Shimane', record: 'B1', gamesPlayed: 20, avgScored: 82.1, avgAllowed: 78.8 },
+    { id: 'jbl-mik', name: 'SeaHorses Mikawa', shortName: 'Mikawa', record: 'B1', gamesPlayed: 20, avgScored: 80.7, avgAllowed: 78.2 },
+    { id: 'jbl-gun', name: 'Gunma Crane Thunders', shortName: 'Gunma', record: 'B1', gamesPlayed: 20, avgScored: 81.0, avgAllowed: 79.1 },
+    { id: 'jbl-kaw', name: 'Kawasaki Brave Thunders', shortName: 'Kawasaki', record: 'B1', gamesPlayed: 20, avgScored: 79.8, avgAllowed: 80.4 },
+    { id: 'jbl-yok', name: 'Yokohama B-Corsairs', shortName: 'Yokohama BC', record: 'B1', gamesPlayed: 20, avgScored: 78.5, avgAllowed: 81.2 },
+    { id: 'jbl-osa', name: 'Osaka Evessa', shortName: 'Osaka Evessa', record: 'B1', gamesPlayed: 20, avgScored: 79.2, avgAllowed: 81.7 },
+    { id: 'jbl-aki', name: 'Akita Northern Happinets', shortName: 'Akita', record: 'B1', gamesPlayed: 20, avgScored: 76.9, avgAllowed: 80.6 },
+  ],
+};
+
+interface ApiSportsBasketballGame {
+  id?: number;
+  date?: string;
+  status?: { long?: string; short?: string; timer?: string | null };
+  teams?: {
+    home?: { id?: number; name?: string; logo?: string };
+    away?: { id?: number; name?: string; logo?: string };
+  };
+  scores?: {
+    home?: {
+      quarter_1?: number | null;
+      quarter_2?: number | null;
+      quarter_3?: number | null;
+      quarter_4?: number | null;
+      over_time?: number | null;
+      total?: number | null;
+    };
+    away?: {
+      quarter_1?: number | null;
+      quarter_2?: number | null;
+      quarter_3?: number | null;
+      quarter_4?: number | null;
+      over_time?: number | null;
+      total?: number | null;
+    };
+  };
+}
+
+export function parseApiSportsBasketballGames(games: ApiSportsBasketballGame[]): LiveMatch[] {
+  const matches: LiveMatch[] = [];
+  for (const g of games) {
+    const id = g.id ? String(g.id) : '';
+    const homeId = g.teams?.home?.id ? String(g.teams.home.id) : '';
+    const awayId = g.teams?.away?.id ? String(g.teams.away.id) : '';
+    const homeName = g.teams?.home?.name ?? '';
+    const awayName = g.teams?.away?.name ?? '';
+    if (!id || !homeId || !awayId || !homeName || !awayName) continue;
+
+    const shortSt = (g.status?.short ?? 'NS').toUpperCase();
+    const isLive = ['Q1', 'Q2', 'Q3', 'Q4', 'OT', 'BT', 'HT'].includes(shortSt);
+    const isPost = ['FT', 'AOT', 'POST', 'CANC'].includes(shortSt);
+    const state: 'pre' | 'in' | 'post' = isLive ? 'in' : isPost ? 'post' : 'pre';
+
+    const phTime = state === 'pre' ? formatPhilippineTime(g.date) : null;
+    const statusText =
+      state === 'in'
+        ? `${shortSt}${g.status?.timer ? ` ${g.status.timer}'` : ''}`
+        : phTime ?? g.status?.long ?? shortSt;
+
+    matches.push({
+      id,
+      shortName: `${awayName} @ ${homeName}`,
+      statusText,
+      state,
+      liveMinute: null,
+      homeTeamId: homeId,
+      homeTeamName: homeName,
+      homeScore: String(g.scores?.home?.total ?? 0),
+      awayTeamId: awayId,
+      awayTeamName: awayName,
+      awayScore: String(g.scores?.away?.total ?? 0),
+      odds: null,
+    });
+  }
+  return matches;
+}
+
+export function parseApiSportsBasketballEnrichedGame(
+  g: ApiSportsBasketballGame,
+  league: string,
+): EnrichedLiveGame {
+  const shortSt = (g.status?.short ?? 'NS').toUpperCase();
+  let status: EnrichedLiveGame['status'] = 'scheduled';
+  if (['FT', 'AOT'].includes(shortSt)) status = 'final';
+  else if (shortSt === 'HT') status = 'halftime';
+  else if (['Q1', 'Q2', 'Q3', 'Q4', 'OT', 'BT'].includes(shortSt)) status = 'live';
+
+  const clock =
+    status === 'scheduled'
+      ? formatPhilippineTime(g.date) ?? (g.status?.long ?? 'Scheduled')
+      : `${shortSt}${g.status?.timer ? ` ${g.status.timer}'` : ''}`;
+
+  const collectQuarters = (s: NonNullable<ApiSportsBasketballGame['scores']>['home']): number[] =>
+    [s?.quarter_1, s?.quarter_2, s?.quarter_3, s?.quarter_4, s?.over_time].filter(
+      (n): n is number => typeof n === 'number' && Number.isFinite(n),
+    );
+
+  return {
+    id: String(g.id ?? ''),
+    sport: 'basketball',
+    league,
+    status,
+    clock,
+    home: {
+      id: g.teams?.home?.id ? String(g.teams.home.id) : undefined,
+      name: g.teams?.home?.name ?? 'Home',
+      logo: g.teams?.home?.logo ?? '',
+      score: g.scores?.home?.total ?? 0,
+      periodScores: collectQuarters(g.scores?.home),
+      record: '',
+    },
+    away: {
+      id: g.teams?.away?.id ? String(g.teams.away.id) : undefined,
+      name: g.teams?.away?.name ?? 'Away',
+      logo: g.teams?.away?.logo ?? '',
+      score: g.scores?.away?.total ?? 0,
+      periodScores: collectQuarters(g.scores?.away),
+      record: '',
+    },
+    sources: ['api-sports'],
+  };
+}
+
+async function fetchApiSportsBasketballEnrichedGame(
+  league: string,
+  eventId: string,
+  apiKey: string,
+): Promise<EnrichedLiveGame> {
+  const res = await fetch(`https://v1.basketball.api-sports.io/games?id=${encodeURIComponent(eventId)}`, {
+    headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!res.ok) throw new Error(`API-Sports Basketball request failed (${res.status})`);
+  const json = (await res.json()) as { response?: ApiSportsBasketballGame[] };
+  const game = json.response?.[0];
+  if (!game) throw new Error('Game not found on API-Sports Basketball.');
+  return parseApiSportsBasketballEnrichedGame(game, league);
+}
+
+function getManilaDateIso(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}`;
+}
+
+async function fetchAsianBasketballLeagueData(
+  league: string,
+  leagueName: string,
+  apiSportsLeagueId: number,
+): Promise<LeagueLiveResponse> {
+  const baseTeams = (ASIAN_BASKETBALL_TEAMS[league] ?? []).map((t) => ({ ...t }));
+  const teamById = new Map<string, LiveTeamStats>();
+  for (const t of baseTeams) teamById.set(t.id, t);
+
+  let matches: LiveMatch[] = [];
+  const apiKey = process.env.API_SPORTS_KEY?.trim();
+
+  if (apiKey && apiSportsLeagueId > 0) {
+    try {
+      const todayPht = getManilaDateIso();
+      const res = await fetch(
+        `https://v1.basketball.api-sports.io/games?league=${apiSportsLeagueId}&date=${todayPht}`,
+        {
+          headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(7000),
+        },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { response?: ApiSportsBasketballGame[] };
+        matches = parseApiSportsBasketballGames(json.response ?? []);
+        // Ensure any live API-Sports team IDs exist in the team dropdown
+        const defaultPpg = league === 'pba' ? 98.5 : 80.5;
+        for (const m of matches) {
+          for (const [tid, tname] of [
+            [m.homeTeamId, m.homeTeamName],
+            [m.awayTeamId, m.awayTeamName],
+          ] as const) {
+            if (!teamById.has(tid)) {
+              const matchedBase = baseTeams.find((b) => teamsRoughlyMatch(b.name, tname));
+              teamById.set(tid, {
+                id: tid,
+                name: tname,
+                shortName: matchedBase?.shortName ?? tname,
+                record: matchedBase?.record ?? league.toUpperCase(),
+                gamesPlayed: matchedBase?.gamesPlayed ?? 15,
+                avgScored: matchedBase?.avgScored ?? defaultPpg,
+                avgAllowed: matchedBase?.avgAllowed ?? defaultPpg,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall back to curated baseline teams cleanly
+    }
+  }
+
+  const teams = Array.from(teamById.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const avgScored =
+    teams.length > 0
+      ? Number((teams.reduce((sum, t) => sum + t.avgScored, 0) / teams.length).toFixed(1))
+      : league === 'pba'
+        ? 98.5
+        : 80.5;
+
+  return {
+    sport: 'basketball',
+    league,
+    leagueName,
+    updatedAt: new Date().toISOString(),
+    leagueAvgScored: avgScored,
+    teams,
+    matches,
+  };
 }
