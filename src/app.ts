@@ -627,6 +627,51 @@ function build2DTrackerSvg(params: {
   `;
 }
 
+function pinFloatingVideo(title: string, rawUrl: string): void {
+  const dock = getEl('floating-video-dock');
+  const titleEl = getEl('floating-video-title');
+  const bodyEl = getEl('floating-video-body');
+  const parsed = parseEmbeddableVideo(rawUrl);
+  if (!parsed) return;
+  titleEl.textContent = title;
+  bodyEl.innerHTML =
+    parsed.kind === 'iframe'
+      ? `<div class="live-video-frame-wrap"><iframe src="${escEnrichedHtml(parsed.src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`
+      : `<div class="live-video-frame-wrap"><video src="${escEnrichedHtml(parsed.src)}" controls autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;"></video></div>`;
+  dock.classList.remove('hidden');
+}
+
+function openPopoutStreamWindow(url: string): void {
+  window.open(url, 'sports_live_stream_popout', 'width=520,height=340,resizable=yes,scrollbars=yes');
+}
+
+async function loadProvidersStatus(): Promise<void> {
+  const strip = document.getElementById('providers-status-strip');
+  if (!strip) return;
+  try {
+    const res = await fetch('/api/providers');
+    if (!res.ok) return;
+    const d = (await res.json()) as {
+      espn: { active: boolean };
+      oneXBetTableTennis: { active: boolean };
+      apiSports: { active: boolean };
+      oddsApi: { active: boolean };
+      sportApi: { active: boolean };
+    };
+    const chip = (label: string, on: boolean): string =>
+      `<span class="provider-chip${on ? ' on' : ''}">${on ? '● ' : '○ '}${label}</span>`;
+    strip.innerHTML = [
+      chip('ESPN Free (Active)', d.espn.active),
+      chip('1xBet TT Free (Active)', d.oneXBetTableTennis.active),
+      chip(d.apiSports.active ? 'API-Sports Free (Active)' : 'API-Sports (Add Free Key)', d.apiSports.active),
+      chip(d.oddsApi.active ? 'The Odds API Free (Active)' : 'The Odds API (Add Free Key)', d.oddsApi.active),
+      chip(d.sportApi.active ? 'SportAPI Free (Active)' : 'SportAPI (Add Free Key)', d.sportApi.active),
+    ].join('');
+  } catch {
+    // Ignore status strip error
+  }
+}
+
 function buildLiveMediaPanelHtml(params: {
   kind: 'football' | 'basketball' | 'table-tennis';
   prefix: string;
@@ -661,13 +706,35 @@ function buildLiveMediaPanelHtml(params: {
       : `<div class="live-video-frame-wrap"><video src="${escEnrichedHtml(parsed.src)}" controls autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;"></video></div>`
     : `<p class="match-empty" style="margin:0;">Paste any live YouTube, Twitch, or direct .m3u8/.mp4 stream URL above to watch live right here while tracking odds — or use the 1-click Watch Live buttons.</p>`;
 
+  const freePresets =
+    params.kind === 'table-tennis'
+      ? [{ label: 'WTT Official YouTube Live', url: 'https://www.youtube.com/@WTTGlobal/live' }]
+      : params.kind === 'basketball'
+        ? [
+            { label: 'FIBA Official Live', url: 'https://www.youtube.com/@FIBA/live' },
+            { label: 'B.League (JBL) Official', url: 'https://www.youtube.com/@BLEAGUE/live' },
+            { label: 'PBA Official', url: 'https://www.youtube.com/@PBAConnect/live' },
+            { label: 'NBA Official', url: 'https://www.youtube.com/@NBA/live' },
+          ]
+        : [
+            { label: 'UEFA / Football Live', url: 'https://www.youtube.com/results?search_query=live+football+match+official&sp=EgJAAQ%253D%253D' },
+          ];
+
+  const presetsHtml = freePresets
+    .map(
+      (pr) =>
+        `<a class="watch-link-btn" href="${pr.url}" target="_blank" rel="noopener noreferrer">${escEnrichedHtml(pr.label)}</a>`,
+    )
+    .join('');
+
   return `
     <div class="live-media-panel">
       <div class="live-media-toolbar">
         <div class="live-watch-links">
           <a class="watch-link-btn yt" href="${ytLiveUrl}" target="_blank" rel="noopener noreferrer">▶ YouTube Live</a>
           ${espnUrl ? `<a class="watch-link-btn" href="${espnUrl}" target="_blank" rel="noopener noreferrer">ESPN Gamecast</a>` : ''}
-          <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet Live Stream</a>
+          <a class="watch-link-btn" href="${oneXBetUrl}" target="_blank" rel="noopener noreferrer">1xBet Live</a>
+          <button id="${params.prefix}-popout-yt" class="btn ghost small" type="button">Pop-Out Mini Window</button>
         </div>
         <button id="${params.prefix}-toggle-video" class="btn secondary small" type="button">${isOpen ? 'Hide Video Player' : '▶ Open Live Video Player'}</button>
       </div>
@@ -679,9 +746,14 @@ function buildLiveMediaPanelHtml(params: {
         </div>
       </div>
       <div id="${params.prefix}-video-box" class="live-video-box${isOpen ? '' : ' hidden'}">
+        <div class="free-stream-presets">
+          <span class="free-stream-presets-label">Free Official Channels:</span>
+          ${presetsHtml}
+        </div>
         <div class="live-video-input-row">
           <input id="${params.prefix}-video-url" type="url" value="${escEnrichedHtml(savedUrl)}" placeholder="Paste YouTube Live, Twitch, or .m3u8/.mp4 stream URL..." />
           <button id="${params.prefix}-load-video" class="btn primary small" type="button">Load Stream</button>
+          ${parsed ? `<button id="${params.prefix}-pin-video" class="btn secondary small" type="button">Pin Floating</button>` : ''}
           <button id="${params.prefix}-clear-video" class="btn ghost small" type="button">Clear</button>
         </div>
         ${playerInner}
@@ -694,6 +766,8 @@ function bindLiveMediaPanelEvents(
   kind: 'football' | 'basketball' | 'table-tennis',
   prefix: string,
   rerender: () => void,
+  matchTitle = 'Live Stream',
+  popoutUrl?: string,
 ): void {
   document.getElementById(`${prefix}-toggle-video`)?.addEventListener('click', () => {
     liveVideoOpen[kind] = !liveVideoOpen[kind];
@@ -705,6 +779,16 @@ function bindLiveMediaPanelEvents(
     liveVideoUrls[kind] = inp.value.trim();
     liveVideoOpen[kind] = true;
     rerender();
+  });
+  document.getElementById(`${prefix}-pin-video`)?.addEventListener('click', () => {
+    if (liveVideoUrls[kind]) {
+      pinFloatingVideo(matchTitle, liveVideoUrls[kind]);
+    }
+  });
+  document.getElementById(`${prefix}-popout-yt`)?.addEventListener('click', () => {
+    openPopoutStreamWindow(
+      popoutUrl || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${matchTitle} live`)}&sp=EgJAAQ%253D%253D`,
+    );
   });
   document.getElementById(`${prefix}-clear-video`)?.addEventListener('click', () => {
     liveVideoUrls[kind] = '';
@@ -933,7 +1017,12 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
 
   card.classList.remove('hidden');
 
-  bindLiveMediaPanelEvents(sport, `${prefix}-enr`, () => renderEnrichedLiveGame(sport, game));
+  bindLiveMediaPanelEvents(
+    sport,
+    `${prefix}-enr`,
+    () => renderEnrichedLiveGame(sport, game),
+    `${game.home.name} vs ${game.away.name}`,
+  );
 
   const refreshBtn = document.getElementById(`${prefix}-refresh-enriched`);
   refreshBtn?.addEventListener('click', () => {
@@ -2578,7 +2667,7 @@ function updateTableTennis(): void {
         ? `Viewing Set ${singleSet.setNumber} (${singleSet.mode === 'live' ? 'Live' : 'Advance'})`
         : `Projected ${model.expectedTotalPoints.toFixed(1)} total pts`,
     });
-    bindLiveMediaPanelEvents('table-tennis', 'tt-med', () => updateTableTennis());
+    bindLiveMediaPanelEvents('table-tennis', 'tt-med', () => updateTableTennis(), `${p1Name} vs ${p2Name}`);
   }
 
   renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
@@ -4714,6 +4803,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  document.getElementById('floating-video-close')?.addEventListener('click', () => {
+    const dock = getEl('floating-video-dock');
+    dock.classList.add('hidden');
+    getEl('floating-video-body').innerHTML = '';
+  });
+
+  void loadProvidersStatus();
   void loadLiveLeague('football');
   void loadSportPicks('football');
 });

@@ -57,6 +57,17 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (urlPath === '/api/providers') {
+    sendJson(res, 200, {
+      espn: { active: true, tier: 'free-no-key' },
+      oneXBetTableTennis: { active: true, tier: 'free-no-key' },
+      apiSports: { active: Boolean(process.env.API_SPORTS_KEY?.trim()), tier: 'free-100/day' },
+      oddsApi: { active: Boolean(process.env.ODDS_API_KEY?.trim()), tier: 'free-500/mo' },
+      sportApi: { active: Boolean(process.env.SPORTAPI_KEY?.trim()), tier: 'free-1000/day' },
+    });
+    return;
+  }
+
   if (urlPath === '/api/table-tennis') {
     const refresh = parsedUrl.searchParams.get('refresh') === '1';
     try {

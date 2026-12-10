@@ -1309,8 +1309,17 @@
     </main>
 
     <footer class="app-footer">
-      Statistical estimates only (Poisson / Normal models). Probabilities do not account for injuries, weather, or lineup news and do not guarantee wins.
+      <div>Statistical estimates only (Poisson / Normal / Markov models). Probabilities do not account for injuries, weather, or lineup news and do not guarantee wins.</div>
+      <div id="providers-status-strip" class="providers-status-strip"></div>
     </footer>
+
+    <div id="floating-video-dock" class="floating-video-dock hidden" aria-label="Pinned Live Video Player">
+      <div class="floating-video-dock-head">
+        <span id="floating-video-title">Pinned Live Stream</span>
+        <button id="floating-video-close" class="btn ghost small" type="button">Close</button>
+      </div>
+      <div id="floating-video-body"></div>
+    </div>
 
     <script type="module" src="/dist/app.js"></script>
   </body>
