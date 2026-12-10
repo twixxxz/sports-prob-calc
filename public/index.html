@@ -970,6 +970,13 @@
               <label class="field">
                 <span>Expected Minutes</span>
                 <input id="prop-expected-min" type="number" min="1" max="48" step="0.5" value="36.0" />
+                <div class="min-bump-row" role="group" aria-label="Quick minutes adjustment">
+                  <button type="button" class="chip small-chip" data-min-bump="-4">-4m</button>
+                  <button type="button" class="chip small-chip" data-min-bump="-2">-2m</button>
+                  <button type="button" class="chip small-chip active" data-min-bump="0">Base</button>
+                  <button type="button" class="chip small-chip" data-min-bump="2">+2m</button>
+                  <button type="button" class="chip small-chip" data-min-bump="4">+4m</button>
+                </div>
               </label>
               <label class="field">
                 <span>Std Dev (blank = auto)</span>
@@ -1044,9 +1051,17 @@
                   <h2 id="prop-chart-title">Player Game Log &amp; Hit Rate</h2>
                   <p id="prop-chart-subtitle" class="subtitle" style="margin-top: 0.15rem;">Select a live NBA player to view their L10 bar chart &amp; minutes trend</p>
                 </div>
-                <div class="mode-toggle" role="group" aria-label="Chart window">
-                  <button id="chart-window-l10" class="chip active" type="button" aria-pressed="true">L10</button>
-                  <button id="chart-window-l5" class="chip" type="button" aria-pressed="false">L5</button>
+                <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                  <div class="mode-toggle" role="group" aria-label="Home or Away split">
+                    <button id="chart-split-all" class="chip active" type="button" aria-pressed="true">All</button>
+                    <button id="chart-split-home" class="chip" type="button" aria-pressed="false">Home</button>
+                    <button id="chart-split-away" class="chip" type="button" aria-pressed="false">Away</button>
+                  </div>
+                  <div class="mode-toggle" role="group" aria-label="Chart window">
+                    <button id="chart-window-l10" class="chip active" type="button" aria-pressed="true">L10</button>
+                    <button id="chart-window-l5" class="chip" type="button" aria-pressed="false">L5</button>
+                  </div>
+                  <span id="prop-b2b-badge" class="nba-matchup-pill b2b hidden">B2B FATIGUE</span>
                 </div>
               </div>
               <div id="prop-hitrate-banner" class="hitrate-banner hidden">
@@ -1100,6 +1115,13 @@
                   <span class="kpi-label">Fair Odds (O / U)</span>
                   <strong id="prop-fair-odds" class="kpi-value">—</strong>
                 </div>
+              </div>
+              <div id="prop-alt-ladder-wrap" style="margin-top: 0.75rem;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.4rem; margin-bottom:0.4rem;">
+                  <span class="section-label" style="margin:0;">Alt Milestone Ladder (1-Click Add to Bet Builder)</span>
+                  <span id="prop-matchup-badges" style="display:flex; gap:0.35rem; flex-wrap:wrap;"></span>
+                </div>
+                <div id="prop-alt-ladder" class="prop-alt-ladder"></div>
               </div>
               <div class="table-wrap" style="margin-top: 0.75rem;">
                 <table>
