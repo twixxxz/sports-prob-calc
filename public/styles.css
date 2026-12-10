@@ -2132,3 +2132,90 @@ th {
     text-align: center;
   }
 }
+
+/* ============================================================
+   LIVE BASKETBALL POINTS HANDICAP (2-COLUMN SPORTSBOOK LAYOUT)
+   ============================================================ */
+.bb-hc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bb-hc-team-headers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+  padding: 0 0.15rem;
+}
+
+.bb-hc-team-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #4ade80;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bb-hc-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.bb-hc-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+}
+
+.bb-hc-pill {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  background: #0b1322;
+  border: 1px solid #1e2d44;
+  color: #f1f5f9;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  font-variant-numeric: tabular-nums;
+}
+
+.bb-hc-pill:hover {
+  border-color: #38bdf8;
+  background: #111d33;
+}
+
+.bb-hc-pill.selected {
+  border-color: #4ade80;
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.bb-hc-line {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.bb-hc-right {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.bb-hc-prob {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.bb-hc-odds {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #4ade80;
+}

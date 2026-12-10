@@ -951,9 +951,9 @@ export function computeLiveBasketballModel(params: {
   const overTotal = 1 - normalCdf((params.totalPointsLine - expectedTotal) / liveTotalStd);
   const underTotal = 1 - overTotal;
 
-  // Build 7-line Live Points Handicap Ladder centered around -expectedMargin
+  // Build 7-line Live Points Handicap Ladder in 1-point steps centered around -expectedMargin
   const centerLine = roundToHalf(-expectedMargin);
-  const offsets = [-9, -6, -3, 0, 3, 6, 9];
+  const offsets = [-3, -2, -1, 0, 1, 2, 3];
   const handicapLadder: BasketballHandicapRow[] = offsets.map((delta) => {
     const homeLine = Number((centerLine + delta).toFixed(1));
     const pHome = 1 - normalCdf((-homeLine - expectedMargin) / liveMarginStd);
