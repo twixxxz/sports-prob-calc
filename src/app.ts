@@ -66,6 +66,21 @@ let ttAutoRefreshTimer: number | null = null;
 let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
+const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
+let ttBuilderLegs: BetBuilderLeg[] = [];
+let lastTtSnapshot: {
+  scopePrefix: string;
+  p1Name: string;
+  p2Name: string;
+  p1WinProb: number;
+  p2WinProb: number;
+  ptsHcLine: number;
+  p1HcProb: number;
+  p2HcProb: number;
+  totalLine: number;
+  overProb: number;
+  underProb: number;
+} | null = null;
 
 interface BasketballAdvancePick {
   id: string;
@@ -2414,22 +2429,39 @@ function renderTableTennisHandicapBoard(
     const p2Fair = singleSet.p2SetWin > 0.005 ? 1 / singleSet.p2SetWin : null;
     const winRow = document.createElement('div');
     winRow.className = 'bb-hc-row';
-    winRow.innerHTML = `
-      <div class="bb-hc-pill" style="cursor:default;">
-        <span class="bb-hc-line">Set ${singleSet.setNumber} W1</span>
-        <span class="bb-hc-right">
-          <span class="bb-hc-prob">${fmtPct(singleSet.p1SetWin)}</span>
-          <span class="bb-hc-odds">${fmtOdds(p1Fair)}</span>
-        </span>
-      </div>
-      <div class="bb-hc-pill" style="cursor:default;">
-        <span class="bb-hc-line">Set ${singleSet.setNumber} W2</span>
-        <span class="bb-hc-right">
-          <span class="bb-hc-prob">${fmtPct(singleSet.p2SetWin)}</span>
-          <span class="bb-hc-odds">${fmtOdds(p2Fair)}</span>
-        </span>
-      </div>
+
+    const w1Btn = document.createElement('button');
+    w1Btn.type = 'button';
+    w1Btn.className = 'bb-hc-pill';
+    w1Btn.title = 'Click to add Set Winner to Parlay Slip';
+    w1Btn.innerHTML = `
+      <span class="bb-hc-line">Set ${singleSet.setNumber} W1 (+ Slip)</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(singleSet.p1SetWin)}</span>
+        <span class="bb-hc-odds">${fmtOdds(p1Fair)}</span>
+      </span>
     `;
+    w1Btn.addEventListener('click', () => {
+      addTableTennisBuilderLeg(`Set ${singleSet.setNumber} ${p1Name} W1`, singleSet.p1SetWin);
+    });
+
+    const w2Btn = document.createElement('button');
+    w2Btn.type = 'button';
+    w2Btn.className = 'bb-hc-pill';
+    w2Btn.title = 'Click to add Set Winner to Parlay Slip';
+    w2Btn.innerHTML = `
+      <span class="bb-hc-line">Set ${singleSet.setNumber} W2 (+ Slip)</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(singleSet.p2SetWin)}</span>
+        <span class="bb-hc-odds">${fmtOdds(p2Fair)}</span>
+      </span>
+    `;
+    w2Btn.addEventListener('click', () => {
+      addTableTennisBuilderLeg(`Set ${singleSet.setNumber} ${p2Name} W2`, singleSet.p2SetWin);
+    });
+
+    winRow.appendChild(w1Btn);
+    winRow.appendChild(w2Btn);
     winSection.appendChild(winRow);
     board.appendChild(winSection);
   }
@@ -2792,7 +2824,147 @@ function updateTableTennis(): void {
   }
 
   renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
+
+  const scopePrefix = singleSet ? `Set ${singleSet.setNumber}` : 'Match';
+  const p1WinProb = singleSet ? singleSet.p1SetWin : model.p1MatchWin;
+  const p2WinProb = singleSet ? singleSet.p2SetWin : model.p2MatchWin;
+  const p1HcProb = singleSet ? singleSet.p1PointHandicapCover : model.p1PointHandicapCover;
+  const p2HcProb = singleSet ? singleSet.p2PointHandicapCover : model.p2PointHandicapCover;
+  const overProb = singleSet ? singleSet.overTotalPoints : model.overTotalPoints;
+  const underProb = singleSet ? singleSet.underTotalPoints : model.underTotalPoints;
+
+  lastTtSnapshot = {
+    scopePrefix,
+    p1Name,
+    p2Name,
+    p1WinProb,
+    p2WinProb,
+    ptsHcLine,
+    p1HcProb,
+    p2HcProb,
+    totalLine,
+    overProb,
+    underProb,
+  };
+
+  getEl('btn-tt-add-p1-win').textContent = `+ ${scopePrefix} ${p1Name} W1`;
+  getEl('btn-tt-add-p2-win').textContent = `+ ${scopePrefix} ${p2Name} W2`;
+  getEl('btn-tt-add-p1-hc').textContent = `+ ${scopePrefix} ${p1Name} (${pHc1})`;
+  getEl('btn-tt-add-p2-hc').textContent = `+ ${scopePrefix} ${p2Name} (${pHc2})`;
+  getEl('btn-tt-add-over').textContent = `+ ${scopePrefix} Over ${totalLine}`;
+  getEl('btn-tt-add-under').textContent = `+ ${scopePrefix} Under ${totalLine}`;
+
   renderRows(getEl('tt-table-body'), [...ml.rows, ...setHc.rows, ...ptsHc.rows, ...tot.rows]);
+  updateTableTennisBuilder();
+}
+
+function loadSavedTtBuilderLegs(): void {
+  try {
+    const raw = window.localStorage.getItem(TT_BUILDER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      ttBuilderLegs = parsed.filter(
+        (l): l is BetBuilderLeg =>
+          Boolean(l && typeof l === 'object' && typeof (l as BetBuilderLeg).label === 'string' && typeof (l as BetBuilderLeg).modelProb === 'number'),
+      );
+    }
+  } catch {
+    ttBuilderLegs = [];
+  }
+}
+
+function saveTtBuilderLegs(): void {
+  try {
+    window.localStorage.setItem(TT_BUILDER_STORAGE_KEY, JSON.stringify(ttBuilderLegs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function addTableTennisBuilderLeg(label: string, modelProb: number): void {
+  const existing = ttBuilderLegs.findIndex((l) => l.label === label);
+  const leg: BetBuilderLeg = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    label,
+    modelProb,
+    singleOdds: null,
+  };
+  if (existing >= 0) {
+    ttBuilderLegs[existing] = leg;
+  } else {
+    ttBuilderLegs.push(leg);
+  }
+  saveTtBuilderLegs();
+  updateTableTennisBuilder();
+}
+
+function updateTableTennisBuilder(): void {
+  const listEl = getEl('tt-builder-legs-list');
+  listEl.innerHTML = '';
+
+  if (ttBuilderLegs.length === 0) {
+    listEl.innerHTML =
+      '<span class="match-empty">No legs in slip yet — click any "+ Pick" button above (Full Match or Set 2 Advance) to build a Table Tennis parlay.</span>';
+  } else {
+    ttBuilderLegs.forEach((leg, idx) => {
+      const row = document.createElement('div');
+      row.className = 'builder-leg-item';
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = leg.label;
+
+      const right = document.createElement('div');
+      right.className = 'builder-leg-right';
+      const probSpan = document.createElement('span');
+      probSpan.className = 'muted-text';
+      probSpan.textContent = `Model ${fmtPct(leg.modelProb)}`;
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn ghost small';
+      rmBtn.textContent = 'Remove';
+      rmBtn.addEventListener('click', () => {
+        ttBuilderLegs.splice(idx, 1);
+        saveTtBuilderLegs();
+        updateTableTennisBuilder();
+      });
+
+      right.appendChild(probSpan);
+      right.appendChild(rmBtn);
+      row.appendChild(labelSpan);
+      row.appendChild(right);
+      listEl.appendChild(row);
+    });
+  }
+
+  const offeredOdds = readNum('tt-builder-offered-odds');
+  const corr = Number(getSelect('tt-builder-correlation').value) || 0;
+  const { bankroll, kellyMultiplier } = getBankrollSettings();
+
+  const res = evaluateBetBuilder({
+    legs: ttBuilderLegs,
+    offeredOdds,
+    correlationAdjust: corr,
+    bankroll,
+    kellyMultiplier,
+  });
+
+  if (res.legCount === 0) {
+    getEl('tt-builder-model-prob').textContent = '—';
+    getEl('tt-builder-fair-odds').textContent = '—';
+    const evEl = getEl('tt-builder-ev-stake');
+    evEl.textContent = '—';
+    evEl.classList.remove('pos', 'neg');
+    return;
+  }
+
+  getEl('tt-builder-model-prob').textContent = `${fmtPct(res.adjustedProb)} (${res.legCount} ${res.legCount === 1 ? 'leg' : 'legs'})`;
+  getEl('tt-builder-fair-odds').textContent = fmtOdds(res.fairCombinedOdds);
+
+  const evEl = getEl('tt-builder-ev-stake');
+  evEl.textContent = `${fmtSignedPct(res.ev)} / ${fmtStake(res.suggestedStake)}`;
+  evEl.classList.toggle('pos', res.ev !== null && res.ev > 0);
+  evEl.classList.toggle('neg', res.ev !== null && res.ev < 0);
 }
 
 function updateActive(): void {
@@ -4896,6 +5068,42 @@ document.addEventListener('DOMContentLoaded', () => {
     updateTableTennis();
   });
   getSelect('tt-best-of').addEventListener('change', updateTableTennis);
+  getSelect('tt-builder-correlation').addEventListener('change', updateTableTennisBuilder);
+  getEl('btn-clear-tt-builder').addEventListener('click', () => {
+    ttBuilderLegs = [];
+    getInput('tt-builder-offered-odds').value = '';
+    saveTtBuilderLegs();
+    updateTableTennisBuilder();
+  });
+  getEl('btn-tt-add-p1-win').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} ${lastTtSnapshot.p1Name} W1`, lastTtSnapshot.p1WinProb);
+  });
+  getEl('btn-tt-add-p2-win').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} ${lastTtSnapshot.p2Name} W2`, lastTtSnapshot.p2WinProb);
+  });
+  getEl('btn-tt-add-p1-hc').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    const s = lastTtSnapshot.ptsHcLine >= 0 ? `+${lastTtSnapshot.ptsHcLine}` : `${lastTtSnapshot.ptsHcLine}`;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} ${lastTtSnapshot.p1Name} (${s})`, lastTtSnapshot.p1HcProb);
+  });
+  getEl('btn-tt-add-p2-hc').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    const v = -lastTtSnapshot.ptsHcLine;
+    const s = v >= 0 ? `+${v}` : `${v}`;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} ${lastTtSnapshot.p2Name} (${s})`, lastTtSnapshot.p2HcProb);
+  });
+  getEl('btn-tt-add-over').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} Over ${lastTtSnapshot.totalLine} Pts`, lastTtSnapshot.overProb);
+  });
+  getEl('btn-tt-add-under').addEventListener('click', () => {
+    if (!lastTtSnapshot) return;
+    addTableTennisBuilderLeg(`${lastTtSnapshot.scopePrefix} Under ${lastTtSnapshot.totalLine} Pts`, lastTtSnapshot.underProb);
+  });
+  loadSavedTtBuilderLegs();
+  updateTableTennisBuilder();
 
   document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {

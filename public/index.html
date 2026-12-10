@@ -1279,6 +1279,57 @@
               </div>
               <div id="tt-media-host"></div>
               <div id="tt-handicap-board" class="market-board"></div>
+              <div class="bb-advance-actions">
+                <span class="section-label" style="margin:0;">Add Pick to Table Tennis Parlay / Bet Builder Slip:</span>
+                <div class="bb-advance-btn-row">
+                  <button id="btn-tt-add-p1-win" class="btn secondary small" type="button">+ P1 Win</button>
+                  <button id="btn-tt-add-p2-win" class="btn secondary small" type="button">+ P2 Win</button>
+                  <button id="btn-tt-add-p1-hc" class="btn secondary small" type="button">+ P1 Pts HC</button>
+                  <button id="btn-tt-add-p2-hc" class="btn secondary small" type="button">+ P2 Pts HC</button>
+                  <button id="btn-tt-add-over" class="btn ghost small" type="button">+ Over</button>
+                  <button id="btn-tt-add-under" class="btn ghost small" type="button">+ Under</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Table Tennis Parlay / Bet Builder Slip</h2>
+                <button id="btn-clear-tt-builder" class="btn ghost small" type="button">Clear Slip</button>
+              </div>
+
+              <div id="tt-builder-legs-list" class="builder-legs-list"></div>
+
+              <div class="form-grid" style="margin-top: 0.85rem;">
+                <label class="field">
+                  <span>1xBet Parlay / Bet Builder Odds</span>
+                  <input id="tt-builder-offered-odds" type="number" min="1.01" step="0.01" placeholder="e.g. 2.45" />
+                </label>
+                <label class="field">
+                  <span>Same-Match Correlation</span>
+                  <select id="tt-builder-correlation">
+                    <option value="0" selected>Independent (0%)</option>
+                    <option value="0.05">Mild Positive (+5%)</option>
+                    <option value="0.1">Strong Positive (+10%)</option>
+                    <option value="-0.05">Mild Negative (-5%)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="kpi-grid" style="margin-top: 0.85rem;">
+                <div class="kpi">
+                  <span class="kpi-label">Combined Model %</span>
+                  <strong id="tt-builder-model-prob" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Fair Combined Odds</span>
+                  <strong id="tt-builder-fair-odds" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">EV % / Suggested Stake</span>
+                  <strong id="tt-builder-ev-stake" class="kpi-value">—</strong>
+                </div>
+              </div>
             </div>
 
             <div class="card">
