@@ -1669,6 +1669,7 @@ export interface EnrichedLiveGame {
   };
   recentEvents?: EnrichedLiveGameEvent[];
   liveOdds?: EnrichedLiveOdds;
+  oneXBetUrl?: string;
 }
 
 interface EspnSummaryCompetitor {
@@ -2345,13 +2346,11 @@ export async function fetchEnrichedLiveGame(
     const sportApiKey = process.env.SPORTAPI_KEY?.trim();
     const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
     const oddsApiKey = process.env.ODDS_API_KEY?.trim();
-    const hooks: Promise<void>[] = [];
+    const hooks: Promise<void>[] = [enrichWith1xBetDirectUrl(enriched)];
     if (sportApiKey) hooks.push(enrichWithSportApi(enriched, sportApiKey));
     if (apiSportsKey) hooks.push(enrichWithApiSports(enriched, apiSportsKey));
     if (oddsApiKey) hooks.push(enrichWithOddsApi(enriched, oddsApiKey));
-    if (hooks.length > 0) {
-      await Promise.allSettled(hooks);
-    }
+    await Promise.allSettled(hooks);
 
     const ttlMs = enriched.status === 'live' ? 20_000 : 90_000;
     enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
@@ -2959,4 +2958,132 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
   };
   tableTennisCache = { expiresAt: now + 30_000, data: fallback };
   return fallback;
+}
+
+// ============================================================================
+// 1xBet Direct Match URL Resolver (Football sports=1, Basketball sports=3)
+// ============================================================================
+
+interface OneXBetDirectoryItem {
+  url: string;
+  o1: string;
+  o2: string;
+}
+
+const oneXBetDirCache = new Map<SportKey, { expiresAt: number; items: OneXBetDirectoryItem[] }>();
+
+function expandTeamAliases(name: string): string[] {
+  const base = name.toLowerCase();
+  const variants = [base];
+  const aliasMap: Array<[RegExp, string]> = [
+    [/\bbyu\b/g, 'brigham young'],
+    [/\blsu\b/g, 'louisiana state'],
+    [/\bucla\b/g, 'california los angeles'],
+    [/\busc\b/g, 'southern california'],
+    [/\bsmu\b/g, 'southern methodist'],
+    [/\btcu\b/g, 'texas christian'],
+    [/\buconn\b/g, 'connecticut'],
+    [/\bunc\b/g, 'north carolina'],
+    [/\bunlv\b/g, 'nevada las vegas'],
+    [/\butep\b/g, 'texas el paso'],
+    [/\bst\.\b/g, 'state'],
+  ];
+  let expanded = base;
+  for (const [rx, rep] of aliasMap) {
+    expanded = expanded.replace(rx, rep);
+  }
+  if (expanded !== base) variants.push(expanded);
+  return variants;
+}
+
+function teamWordsMatch(espnName: string, oneXName: string): boolean {
+  const ox = oneXName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+  for (const variant of expandTeamAliases(espnName)) {
+    if (teamsRoughlyMatch(variant, oneXName)) return true;
+    const words = variant
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !['the', 'and', 'university', 'college', 'club', 'fc'].includes(w));
+    if (words.length > 0 && words.every((w) => ox.includes(w))) return true;
+    if (words.length >= 2 && words.filter((w) => ox.includes(w)).length >= 2) return true;
+  }
+  return false;
+}
+
+async function fetchOneXBetSportDirectory(sport: SportKey): Promise<OneXBetDirectoryItem[]> {
+  const now = Date.now();
+  const cached = oneXBetDirCache.get(sport);
+  if (cached && cached.expiresAt > now) return cached.items;
+
+  const sportId = sport === 'basketball' ? 3 : 1;
+  const sportSlug = sport === 'basketball' ? 'basketball' : 'football';
+  const customBase = process.env.ONEXBET_BASE_URL?.trim().replace(/\/+$/, '');
+  const hosts = customBase ? [customBase, ...ONEXBET_MIRRORS] : [...ONEXBET_MIRRORS];
+
+  for (const host of hosts) {
+    try {
+      const [liveRes, preRes] = await Promise.allSettled([
+        fetch(`${host}/LiveFeed/Get1x2_VZip?sports=${sportId}&count=100&lng=en&mode=4`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4500),
+        }),
+        fetch(`${host}/LineFeed/Get1x2_VZip?sports=${sportId}&count=100&lng=en&mode=4`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4500),
+        }),
+      ]);
+
+      const items: OneXBetDirectoryItem[] = [];
+      const parseBatch = (payload: OneXBetFeedPayload, feedSegment: 'live' | 'line'): void => {
+        const list = Array.isArray(payload.Value) ? payload.Value : [];
+        for (const ev of list) {
+          const id = ev.I !== undefined ? String(ev.I) : '';
+          const li = ev.LI !== undefined ? String(ev.LI) : '';
+          const o1 = (ev.O1E || ev.O1 || '').trim();
+          const o2 = (ev.O2E || ev.O2 || '').trim();
+          const league = (ev.LE || ev.L || '').trim();
+          if (!id || !li || !o1 || !o2 || !league) continue;
+          const leagueSlug = slugify1xBet(league);
+          const matchSlug = slugify1xBet(`${o1} ${o2}`);
+          if (!leagueSlug || !matchSlug) continue;
+          items.push({
+            o1,
+            o2,
+            url: `https://1xbet-ph-mobi.com/en/${feedSegment}/${sportSlug}/${li}-${leagueSlug}/${id}-${matchSlug}`,
+          });
+        }
+      };
+
+      if (liveRes.status === 'fulfilled' && liveRes.value.ok) {
+        parseBatch((await liveRes.value.json()) as OneXBetFeedPayload, 'live');
+      }
+      if (preRes.status === 'fulfilled' && preRes.value.ok) {
+        parseBatch((await preRes.value.json()) as OneXBetFeedPayload, 'line');
+      }
+
+      if (items.length > 0) {
+        oneXBetDirCache.set(sport, { expiresAt: now + 30_000, items });
+        return items;
+      }
+    } catch {
+      // Try next mirror
+    }
+  }
+  return cached?.items ?? [];
+}
+
+async function enrichWith1xBetDirectUrl(game: EnrichedLiveGame): Promise<void> {
+  try {
+    const items = await fetchOneXBetSportDirectory(game.sport);
+    const hit = items.find(
+      (it) =>
+        (teamWordsMatch(game.home.name, it.o1) && teamWordsMatch(game.away.name, it.o2)) ||
+        (teamWordsMatch(game.home.name, it.o2) && teamWordsMatch(game.away.name, it.o1)),
+    );
+    if (hit) {
+      game.oneXBetUrl = hit.url;
+    }
+  } catch {
+    // Non-critical enrichment
+  }
 }

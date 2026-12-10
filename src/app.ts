@@ -1104,6 +1104,7 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
     momentumPct: game.stats?.possession?.[0] ?? 50,
     espnGameId: /^\d+$/.test(game.id) ? game.id : undefined,
     espnSportSlug,
+    oneXBetDirectUrl: game.oneXBetUrl,
     latestPlay: latestEv ? `${latestEv.time ? `${latestEv.time} — ` : ''}${latestEv.text}` : undefined,
   });
 
@@ -1148,6 +1149,8 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
     `${prefix}-enr`,
     () => renderEnrichedLiveGame(sport, game),
     `${game.home.name} vs ${game.away.name}`,
+    undefined,
+    game.oneXBetUrl,
   );
 
   const refreshBtn = document.getElementById(`${prefix}-refresh-enriched`);
