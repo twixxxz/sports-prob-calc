@@ -265,7 +265,11 @@ test('computeTableTennisSetDP and computeTableTennisModel compute exact 11-pt wi
   });
   assert.ok(bo5.p1MatchWin > 0.6);
   assert.ok(Math.abs(bo5.p1MatchWin + bo5.p2MatchWin - 1) < 1e-6);
-  assert.equal(bo5.pointHandicapLadder.length, 7);
+  assert.ok(bo5.pointHandicapLadder.length >= 7);
+  // Liyamado (P1) always gets positive +1.5, +2.5, +3.5 safety handicap lines
+  assert.ok(bo5.pointHandicapLadder.some((r) => r.p1Line === 1.5));
+  assert.ok(bo5.pointHandicapLadder.some((r) => r.p1Line === 2.5));
+  assert.ok(bo5.pointHandicapLadder.some((r) => r.p1Line === 3.5));
   assert.equal(bo5.totalPointsLadder.length, 5);
 
   // Live 2-0 sets, 8-4 in 3rd set -> very high match win prob
@@ -297,6 +301,6 @@ test('computeTableTennisSetDP and computeTableTennisModel compute exact 11-pt wi
   });
   assert.equal(advSet2.mode, 'advance');
   assert.ok(advSet2.p1SetWin > 0.6 && advSet2.p1SetWin < 0.75);
-  assert.equal(advSet2.pointHandicapLadder.length, 7);
+  assert.equal(advSet2.pointHandicapLadder.length, 8);
   assert.equal(advSet2.totalPointsLadder.length, 5);
 });

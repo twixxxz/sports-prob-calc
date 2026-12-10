@@ -2012,18 +2012,32 @@ function renderTableTennisHandicapBoard(
   const hcLadder = singleSet ? singleSet.pointHandicapLadder : model.pointHandicapLadder;
   const totLadder = singleSet ? singleSet.totalPointsLadder : model.totalPointsLadder;
 
+  const p1Prob = singleSet ? singleSet.p1SetWin : model.p1MatchWin;
+  const p2Prob = singleSet ? singleSet.p2SetWin : model.p2MatchWin;
+  const p1IsLiyamado = p1Prob >= p2Prob;
+  const p1BookOdds = readNum('tt-odds-p1');
+  const p2BookOdds = readNum('tt-odds-p2');
+  const p1HeavyFav = p1IsLiyamado && ((p1BookOdds !== null && p1BookOdds <= 1.3) || (p1Prob > 0 && 1 / p1Prob <= 1.3));
+  const p2HeavyFav = !p1IsLiyamado && ((p2BookOdds !== null && p2BookOdds <= 1.3) || (p2Prob > 0 && 1 / p2Prob <= 1.3));
+  const p1Badge = p1IsLiyamado
+    ? ` <span class="tt-fav-badge">${p1HeavyFav ? 'LIYAMADO ≤1.30' : 'LIYAMADO'}</span>`
+    : '';
+  const p2Badge = !p1IsLiyamado
+    ? ` <span class="tt-fav-badge">${p2HeavyFav ? 'LIYAMADO ≤1.30' : 'LIYAMADO'}</span>`
+    : '';
+
   const hcSection = document.createElement('div');
   hcSection.className = 'bb-hc-section';
   const hcTitle = document.createElement('div');
   hcTitle.className = 'mkt-group-title';
-  hcTitle.textContent = `${scopeLabel} — Points Handicap (Click any side to select)`;
+  hcTitle.textContent = `${scopeLabel} — Points Handicap (Includes Positive + Lines for Liyamado)`;
   hcSection.appendChild(hcTitle);
 
   const headers = document.createElement('div');
   headers.className = 'bb-hc-team-headers';
   headers.innerHTML = `
-    <span class="bb-hc-team-label">${escEnrichedHtml(p1Name)}</span>
-    <span class="bb-hc-team-label">${escEnrichedHtml(p2Name)}</span>
+    <span class="bb-hc-team-label">${escEnrichedHtml(p1Name)}${p1Badge}</span>
+    <span class="bb-hc-team-label">${escEnrichedHtml(p2Name)}${p2Badge}</span>
   `;
   hcSection.appendChild(headers);
 
@@ -2038,12 +2052,14 @@ function renderTableTennisHandicapBoard(
     const s1 = row.p1Line > 0 ? '+' : '';
     const p2Line = -row.p1Line;
     const s2 = p2Line > 0 ? '+' : '';
+    const p1SafeTag = p1IsLiyamado && row.p1Line > 0 ? '<span class="tt-safe-tag">+FAV</span>' : '';
+    const p2SafeTag = !p1IsLiyamado && p2Line > 0 ? '<span class="tt-safe-tag">+FAV</span>' : '';
 
     const b1 = document.createElement('button');
     b1.type = 'button';
     b1.className = `bb-hc-pill${p1Sel ? ' selected' : ''}`;
     b1.innerHTML = `
-      <span class="bb-hc-line">(${s1}${row.p1Line.toFixed(1)})</span>
+      <span class="bb-hc-line">(${s1}${row.p1Line.toFixed(1)}) ${p1SafeTag}</span>
       <span class="bb-hc-right">
         <span class="bb-hc-prob">${fmtPct(row.p1CoverProb)}</span>
         <span class="bb-hc-odds">${fmtOdds(row.p1FairOdds)}</span>
@@ -2059,7 +2075,7 @@ function renderTableTennisHandicapBoard(
     b2.type = 'button';
     b2.className = `bb-hc-pill${p2Sel ? ' selected' : ''}`;
     b2.innerHTML = `
-      <span class="bb-hc-line">(${s2}${p2Line.toFixed(1)})</span>
+      <span class="bb-hc-line">(${s2}${p2Line.toFixed(1)}) ${p2SafeTag}</span>
       <span class="bb-hc-right">
         <span class="bb-hc-prob">${fmtPct(row.p2CoverProb)}</span>
         <span class="bb-hc-odds">${fmtOdds(row.p2FairOdds)}</span>

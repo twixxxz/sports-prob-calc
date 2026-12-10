@@ -1269,10 +1269,23 @@ export function computeTableTennisModel(params: {
   const overTotalPoints = 1 - normalCdf((params.totalPointsLine - expectedTotalPoints) / totalPointsStd);
   const underTotalPoints = 1 - overTotalPoints;
 
-  // 7-line Points Handicap Ladder in 1-point steps around -expectedPointMargin
+  // 7-line Points Handicap Ladder in 1-point steps around -expectedPointMargin,
+  // ALWAYS guaranteeing positive (+1.5, +2.5, +3.5) safety lines for the Liyamado (favored player)
   const centerHc = roundToHalf(-expectedPointMargin);
-  const pointHandicapLadder: TableTennisHandicapRow[] = [-3, -2, -1, 0, 1, 2, 3].map((delta) => {
-    const p1Line = Number((centerHc + delta).toFixed(1));
+  const rawHcLines = new Set<number>([-3, -2, -1, 0, 1, 2, 3].map((delta) => Number((centerHc + delta).toFixed(1))));
+  if (p1MatchWin >= 0.5) {
+    // P1 is Liyamado -> guarantee +1.5, +2.5, +3.5 for P1
+    rawHcLines.add(1.5);
+    rawHcLines.add(2.5);
+    rawHcLines.add(3.5);
+  } else {
+    // P2 is Liyamado -> guarantee +1.5, +2.5, +3.5 for P2 (p1Line = -1.5, -2.5, -3.5)
+    rawHcLines.add(-1.5);
+    rawHcLines.add(-2.5);
+    rawHcLines.add(-3.5);
+  }
+  const sortedHcLines = Array.from(rawHcLines).sort((a, b) => a - b);
+  const pointHandicapLadder: TableTennisHandicapRow[] = sortedHcLines.map((p1Line) => {
     const p1Cover = 1 - normalCdf((-p1Line - expectedPointMargin) / pointMarginStd);
     const p2Cover = 1 - p1Cover;
     return {
@@ -1434,7 +1447,7 @@ export function computeTableTennisSingleSetMarkets(params: {
   const p1PointHandicapCover = probHandicapCover(params.pointHandicapLine);
   const overTotalPoints = probTotalOver(params.totalPointsLine);
 
-  const hcLines = [-4.5, -3.5, -2.5, -1.5, 1.5, 2.5, 3.5];
+  const hcLines = [-4.5, -3.5, -2.5, -1.5, 1.5, 2.5, 3.5, 4.5];
   const pointHandicapLadder: TableTennisHandicapRow[] = hcLines.map((p1Line) => {
     const p1Cov = probHandicapCover(p1Line);
     const p2Cov = Math.max(0, 1 - p1Cov);
