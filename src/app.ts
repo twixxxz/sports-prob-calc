@@ -48,6 +48,8 @@ let selectedBasketballMatch: LiveMatch | null = null;
 let basketballAutoRefreshTimer: number | null = null;
 let lastBasketballModel: LiveBasketballModelResult | null = null;
 let bbQuickPickNextSide: 'home' | 'away' = 'home';
+let selectedBbHandicapSide: 'home' | 'away' | null = null;
+let selectedBbTotalSide: 'over' | 'under' | null = null;
 
 interface BasketballAdvancePick {
   id: string;
@@ -1270,14 +1272,16 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
     const rowEl = document.createElement('div');
     rowEl.className = 'bb-hc-row';
 
-    const isSelected = currentSpread !== null && Math.abs(currentSpread - row.homeLine) < 0.01;
+    const lineMatches = currentSpread !== null && Math.abs(currentSpread - row.homeLine) < 0.01;
+    const isHomeSelected = lineMatches && selectedBbHandicapSide === 'home';
+    const isAwaySelected = lineMatches && selectedBbHandicapSide === 'away';
     const homeSign = row.homeLine > 0 ? '+' : '';
     const awayLine = -row.homeLine;
     const awaySign = awayLine > 0 ? '+' : '';
 
     const homeBtn = document.createElement('button');
     homeBtn.type = 'button';
-    homeBtn.className = `bb-hc-pill${isSelected ? ' selected' : ''}`;
+    homeBtn.className = `bb-hc-pill${isHomeSelected ? ' selected' : ''}`;
     homeBtn.innerHTML = `
       <span class="bb-hc-line">(${homeSign}${row.homeLine.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -1286,13 +1290,14 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
       </span>
     `;
     homeBtn.addEventListener('click', () => {
+      selectedBbHandicapSide = 'home';
       getInput('bb-spread-line').value = row.homeLine.toFixed(1);
       updateBasketball();
     });
 
     const awayBtn = document.createElement('button');
     awayBtn.type = 'button';
-    awayBtn.className = `bb-hc-pill${isSelected ? ' selected' : ''}`;
+    awayBtn.className = `bb-hc-pill${isAwaySelected ? ' selected' : ''}`;
     awayBtn.innerHTML = `
       <span class="bb-hc-line">(${awaySign}${awayLine.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -1301,6 +1306,7 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
       </span>
     `;
     awayBtn.addEventListener('click', () => {
+      selectedBbHandicapSide = 'away';
       getInput('bb-spread-line').value = row.homeLine.toFixed(1);
       updateBasketball();
     });
@@ -1325,11 +1331,13 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
   for (const row of model.totalLadder) {
     const rowEl = document.createElement('div');
     rowEl.className = 'bb-hc-row';
-    const isSelected = currentTotal !== null && Math.abs(currentTotal - row.line) < 0.01;
+    const totalMatches = currentTotal !== null && Math.abs(currentTotal - row.line) < 0.01;
+    const isOverSelected = totalMatches && selectedBbTotalSide === 'over';
+    const isUnderSelected = totalMatches && selectedBbTotalSide === 'under';
 
     const overBtn = document.createElement('button');
     overBtn.type = 'button';
-    overBtn.className = `bb-hc-pill${isSelected ? ' selected' : ''}`;
+    overBtn.className = `bb-hc-pill${isOverSelected ? ' selected' : ''}`;
     overBtn.innerHTML = `
       <span class="bb-hc-line">Over (${row.line.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -1338,13 +1346,14 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
       </span>
     `;
     overBtn.addEventListener('click', () => {
+      selectedBbTotalSide = 'over';
       getInput('bb-total-line').value = row.line.toFixed(1);
       updateBasketball();
     });
 
     const underBtn = document.createElement('button');
     underBtn.type = 'button';
-    underBtn.className = `bb-hc-pill${isSelected ? ' selected' : ''}`;
+    underBtn.className = `bb-hc-pill${isUnderSelected ? ' selected' : ''}`;
     underBtn.innerHTML = `
       <span class="bb-hc-line">Under (${row.line.toFixed(1)})</span>
       <span class="bb-hc-right">
@@ -1353,6 +1362,7 @@ function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
       </span>
     `;
     underBtn.addEventListener('click', () => {
+      selectedBbTotalSide = 'under';
       getInput('bb-total-line').value = row.line.toFixed(1);
       updateBasketball();
     });
