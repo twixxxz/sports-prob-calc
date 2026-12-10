@@ -40,6 +40,7 @@ import type {
   TableTennisBetSuggestion,
   TableTennisLiveResponse,
   TableTennisMatch,
+  TableTennisSet2FarmPick,
 } from './liveData.js';
 
 type ActiveTab = SportKey | 'table-tennis' | 'nba-props';
@@ -69,6 +70,7 @@ let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
 let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
+let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' = 'all';
 const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
 let ttBuilderLegs: BetBuilderLeg[] = [];
 let lastTtSnapshot: {
@@ -2737,6 +2739,112 @@ function renderTableTennisPicks(): void {
   }
 }
 
+function renderTableTennisSet2Farm(): void {
+  const listEl = document.getElementById('tt-farm-list');
+  const statusEl = document.getElementById('tt-farm-status');
+  if (!listEl || !statusEl) return;
+
+  const allFarm: TableTennisSet2FarmPick[] = ttLiveData?.set2FarmPicks ?? [];
+  const safeCount = allFarm.filter((p) => p.tier === 'safe').length;
+  const valCount = allFarm.filter((p) => p.tier === 'value').length;
+  const set1Count = allFarm.filter((p) => p.window === 'set1-live').length;
+  statusEl.textContent =
+    allFarm.length > 0
+      ? `${safeCount} Safe • ${valCount} Value • ${set1Count} Set 1 Live`
+      : 'No Set 2 Farm spots yet';
+
+  const filtered = allFarm.filter((p) => {
+    if (ttFarmFilter === 'safe') return p.tier === 'safe';
+    if (ttFarmFilter === 'value') return p.tier === 'value';
+    if (ttFarmFilter === 'set1-live') return p.window === 'set1-live';
+    return true;
+  });
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const emptyMsg =
+      ttFarmFilter === 'set1-live'
+        ? 'No matches currently in Set 1 — switch to "All Farm" or "Safe Farm (70%+)" to see upcoming Advance Set 2 spots.'
+        : 'No matching 2nd Set Farmville spots right now — click Refresh Farm.';
+    listEl.innerHTML = `<span class="match-empty">${emptyMsg}</span>`;
+    return;
+  }
+
+  for (const p of filtered.slice(0, 12)) {
+    const card = document.createElement('div');
+    card.className = p.state === 'live' ? 'pick-card is-live' : 'pick-card';
+
+    const tierLabel = p.tier === 'safe' ? 'SAFE FARM' : 'VALUE FARM';
+    const tierClass = p.tier === 'safe' ? 'val-bet' : 'live-val';
+    const windowLabel =
+      p.window === 'set1-live'
+        ? `SET 1 LIVE (${p.currentSetP1}–${p.currentSetP2}) → SET 2`
+        : p.window === 'set2-live'
+          ? `SET 2 LIVE (${p.currentSetP1}–${p.currentSetP2})`
+          : `ADVANCE SET 2 • ${p.statusText}`;
+    const scoreBadge =
+      p.state === 'live'
+        ? `<span class="pick-score-badge">S ${p.setsP1}–${p.setsP2} (${p.currentSetP1}–${p.currentSetP2})</span>`
+        : '';
+
+    card.innerHTML = `
+      <div class="pick-card-top">
+        <span class="pick-league-pill">${p.league} • ${p.strategyTag}</span>
+        <span class="pick-verdict-pill ${tierClass}">${tierLabel}</span>
+      </div>
+      <div class="pick-matchup">
+        <span>${p.player1} vs ${p.player2}</span>
+        ${scoreBadge}
+      </div>
+      <div class="pick-rec-box">
+        <span class="pick-rec-label">${p.pickLabel}</span>
+        <span class="pick-rec-market">${p.marketGroup}</span>
+      </div>
+      <div class="pick-metrics">
+        <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
+        <span>S2 Proj ${p.expectedSet2Total.toFixed(1)} pts</span>
+      </div>
+      <p class="pick-summary">${p.summary}</p>
+      <div class="pick-card-foot">
+        <span class="pick-time ${p.state === 'live' ? 'live' : ''}">${windowLabel}</span>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+          <button type="button" class="btn ghost small farm-add-slip-btn">+ Add to Slip</button>
+          <button type="button" class="btn secondary small farm-load-set2-btn">Load Set 2</button>
+        </div>
+      </div>
+    `;
+
+    const addSlipBtn = card.querySelector<HTMLButtonElement>('.farm-add-slip-btn');
+    addSlipBtn?.addEventListener('click', () => {
+      addTableTennisBuilderLeg(`${p.player1} vs ${p.player2} • ${p.pickLabel}`, p.modelProb);
+      addSlipBtn.textContent = 'Added ✓';
+      setTimeout(() => {
+        addSlipBtn.textContent = '+ Add to Slip';
+      }, 1200);
+    });
+
+    const loadSet2Btn = card.querySelector<HTMLButtonElement>('.farm-load-set2-btn');
+    loadSet2Btn?.addEventListener('click', () => {
+      const match = ttLiveData?.matches.find((m) => m.id === p.matchId);
+      if (match) {
+        applyTableTennisMatch(match);
+        ttMarketScope = 2;
+        getSelect('tt-strength-mode').value = 'direct';
+        getEl('tt-elo-fields').classList.add('hidden');
+        getEl('tt-direct-fields').classList.remove('hidden');
+        getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
+        getInput('tt-total-line').value = '18.5';
+        updateTableTennis();
+        document.getElementById('tt-handicap-board')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+
+    listEl.appendChild(card);
+  }
+}
+
 function renderTableTennisMatches(): void {
   const container = getEl('tt-live-matches');
   container.innerHTML = '';
@@ -2820,6 +2928,7 @@ async function loadTableTennisFeed(forceRefresh = false): Promise<void> {
       renderTableTennisMatches();
     }
     renderTableTennisPicks();
+    renderTableTennisSet2Farm();
   } catch (err) {
     statusEl.textContent = '1xBet feed unavailable';
     noticeEl.textContent = err instanceof Error ? err.message : 'Unable to fetch 1xBet Table Tennis feed.';
@@ -5602,6 +5711,24 @@ document.addEventListener('DOMContentLoaded', () => {
         getEl(other.id).setAttribute('aria-pressed', String(active));
       }
       renderTableTennisPicks();
+    });
+  }
+  getEl('tt-farm-refresh').addEventListener('click', () => void loadTableTennisFeed(true));
+  const ttFarmFilters: Array<{ id: string; mode: 'all' | 'safe' | 'value' | 'set1-live' }> = [
+    { id: 'tt-farm-all', mode: 'all' },
+    { id: 'tt-farm-safe', mode: 'safe' },
+    { id: 'tt-farm-value', mode: 'value' },
+    { id: 'tt-farm-set1', mode: 'set1-live' },
+  ];
+  for (const item of ttFarmFilters) {
+    getEl(item.id).addEventListener('click', () => {
+      ttFarmFilter = item.mode;
+      for (const other of ttFarmFilters) {
+        const active = other.mode === item.mode;
+        getEl(other.id).classList.toggle('active', active);
+        getEl(other.id).setAttribute('aria-pressed', String(active));
+      }
+      renderTableTennisSet2Farm();
     });
   }
   getEl('tt-mode-pre').addEventListener('click', () => {

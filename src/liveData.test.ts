@@ -4,6 +4,7 @@ import {
   buildBasketballMatchSuggestions,
   buildFootballMatchSuggestions,
   buildSuggestionsFromPlayer,
+  buildTableTennisSet2FarmPicks,
   buildTableTennisSuggestions,
   fetchLeagueLiveData,
   formatPhilippineTime,
@@ -903,5 +904,76 @@ test('buildTableTennisSuggestions computes +EV picks, fair odds, and Kelly % for
   assert.ok(livePick.ev !== null && livePick.ev > 0, `Expected positive EV on live TT mismatch, got ${livePick.ev}`);
   assert.equal(livePick.verdict, 'LIVE VALUE');
 });
+
+test('buildTableTennisSet2FarmPicks generates Safe Farm (70%+) and Value Farm picks and skips finished Set 2 matches', () => {
+  const farm = buildTableTennisSet2FarmPicks([
+    {
+      id: 'tt-s1-live',
+      league: 'TT Cup',
+      state: 'live',
+      statusText: 'Set 1 • 7–3',
+      startTimePht: null,
+      player1: 'Kolesnikov, D.',
+      player2: 'Petrov, M.',
+      bestOf: 5,
+      setsP1: 0,
+      setsP2: 0,
+      currentSetP1: 7,
+      currentSetP2: 3,
+      setScores: [],
+      odds: {
+        p1Win: 1.55,
+        p2Win: 2.35,
+        handicapLine: -3.5,
+        p1HandicapOdds: 1.88,
+        p2HandicapOdds: 1.88,
+        totalLine: 74.5,
+        overOdds: 1.87,
+        underOdds: 1.87,
+      },
+      source: '1xbet',
+    },
+    {
+      id: 'tt-s3-finished-s2',
+      league: 'Setka Cup',
+      state: 'live',
+      statusText: 'Set 3 • 4–4',
+      startTimePht: null,
+      player1: 'Ivanov, S.',
+      player2: 'Smirnov, A.',
+      bestOf: 5,
+      setsP1: 1,
+      setsP2: 1,
+      currentSetP1: 4,
+      currentSetP2: 4,
+      setScores: [
+        { set: 1, p1: 11, p2: 8 },
+        { set: 2, p1: 7, p2: 11 },
+      ],
+      odds: {
+        p1Win: 1.85,
+        p2Win: 1.90,
+        handicapLine: -1.5,
+        p1HandicapOdds: 1.88,
+        p2HandicapOdds: 1.88,
+        totalLine: 76.5,
+        overOdds: 1.87,
+        underOdds: 1.87,
+      },
+      source: '1xbet',
+    },
+  ]);
+
+  assert.ok(farm.every((p) => p.matchId !== 'tt-s3-finished-s2'), 'Should skip matches where Set 2 is already completed');
+  const safe = farm.find((p) => p.matchId === 'tt-s1-live' && p.tier === 'safe');
+  const value = farm.find((p) => p.matchId === 'tt-s1-live' && p.tier === 'value');
+  assert.ok(safe, 'Expected a Safe Farm Set 2 pick');
+  assert.equal(safe.window, 'set1-live');
+  assert.ok(safe.modelProb >= 0.7, `Expected Safe Farm >= 70% hit rate, got ${safe.modelProb}`);
+  assert.ok(safe.pickLabel.includes('Set 2:'), 'Pick label should target Set 2');
+  assert.ok(value, 'Expected a Value Farm Set 2 pick');
+  assert.ok(value.fairOdds >= 1.5 && value.fairOdds <= 2.2, `Expected Value Farm odds ~1.5-2.2, got ${value.fairOdds}`);
+});
+
 
 

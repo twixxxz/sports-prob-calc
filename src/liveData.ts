@@ -4,6 +4,7 @@ import {
   computeLiveBasketballModel,
   computeLiveFootballPoisson,
   computeTableTennisModel,
+  computeTableTennisSingleSetMarkets,
   estimateFootballLambdas,
   expectedValue,
   kellyStakeFraction,
@@ -3420,6 +3421,35 @@ export interface TableTennisBetSuggestion {
   directUrl?: string;
 }
 
+export interface TableTennisSet2FarmPick {
+  id: string;
+  matchId: string;
+  league: string;
+  player1: string;
+  player2: string;
+  favoriteName: string;
+  state: 'live' | 'pre';
+  window: 'set1-live' | 'set2-live' | 'pre';
+  statusText: string;
+  setsP1: number;
+  setsP2: number;
+  currentSetP1: number;
+  currentSetP2: number;
+  set1Score: string | null;
+  tier: 'safe' | 'value';
+  strategyTag: string;
+  pickLabel: string;
+  marketGroup: 'Set 2 Safety HC' | 'Set 2 Winner' | 'Set 2 Handicap' | 'Set 2 Total';
+  modelProb: number;
+  fairOdds: number;
+  targetMinOdds: number;
+  expectedSet2Total: number;
+  expectedSet2Margin: number;
+  p1PointProb: number;
+  summary: string;
+  directUrl?: string;
+}
+
 export interface TableTennisLiveResponse {
   updatedAt: string;
   source: '1xbet' | 'fallback';
@@ -3428,6 +3458,7 @@ export interface TableTennisLiveResponse {
   liveCount: number;
   matches: TableTennisMatch[];
   suggestions?: TableTennisBetSuggestion[];
+  set2FarmPicks?: TableTennisSet2FarmPick[];
 }
 
 interface OneXBetEventRaw {
@@ -3840,6 +3871,234 @@ export function buildTableTennisSuggestions(matches: TableTennisMatch[]): TableT
   return out;
 }
 
+export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): TableTennisSet2FarmPick[] {
+  const out: TableTennisSet2FarmPick[] = [];
+
+  for (const m of matches) {
+    const isLive = m.state === 'live';
+    const completedSets = isLive ? m.setsP1 + m.setsP2 : 0;
+    // Skip matches where Set 2 is already finished
+    if (isLive && completedSets >= 2) continue;
+
+    const window: TableTennisSet2FarmPick['window'] = !isLive
+      ? 'pre'
+      : completedSets === 0
+        ? 'set1-live'
+        : 'set2-live';
+
+    const completedP1 = m.setScores.reduce((acc, s) => acc + s.p1, 0);
+    const completedP2 = m.setScores.reduce((acc, s) => acc + s.p2, 0);
+    const totalPtsPlayed = completedP1 + completedP2 + (isLive ? m.currentSetP1 + m.currentSetP2 : 0);
+    const p1PtsWon = completedP1 + (isLive ? m.currentSetP1 : 0);
+
+    const oddsPrior = inferTableTennisPointProbFromMatchOdds(m.odds.p1Win, m.odds.p2Win, m.bestOf);
+    const basePrior = isLive ? 0.5 * 0.55 + oddsPrior * 0.45 : oddsPrior;
+    const p1PointProb =
+      totalPtsPlayed > 0
+        ? Math.max(0.28, Math.min(0.72, (basePrior * 24 + p1PtsWon) / (24 + totalPtsPlayed)))
+        : basePrior;
+
+    const favIsP1 = p1PointProb >= 0.5;
+    const favName = favIsP1 ? m.player1 : m.player2;
+    const set1Obj = m.setScores.find((s) => s.set === 1);
+    const set1Score = set1Obj ? `${set1Obj.p1}–${set1Obj.p2}` : null;
+
+    const set2 = computeTableTennisSingleSetMarkets({
+      p1PointProb,
+      setNumber: 2,
+      pointHandicapLine: favIsP1 ? 2.5 : -2.5,
+      totalPointsLine: 18.5,
+      isLive,
+      completedSets,
+      currentSetP1Pts: m.currentSetP1,
+      currentSetP2Pts: m.currentSetP2,
+    });
+
+    const getFavHcProb = (favLine: number): number | null => {
+      // Ladder row.p1Line is from P1 perspective
+      const p1Line = favIsP1 ? favLine : -favLine;
+      const row = set2.pointHandicapLadder.find((r) => Math.abs(r.p1Line - p1Line) < 0.01);
+      if (!row) return null;
+      return favIsP1 ? row.p1CoverProb : row.p2CoverProb;
+    };
+
+    const favSet2Win = favIsP1 ? set2.p1SetWin : set2.p2SetWin;
+
+    // 1) SAFE FARM candidate (70%+ hit rate, ~1.20–1.55 fair odds, prioritizing LIYAMADO +2.5 / +3.5 safety HC)
+    const safeCandidates: Array<{
+      pickLabel: string;
+      marketGroup: TableTennisSet2FarmPick['marketGroup'];
+      strategyTag: string;
+      prob: number;
+    }> = [];
+
+    for (const safetyLine of [2.5, 3.5, 1.5]) {
+      const prob = getFavHcProb(safetyLine);
+      if (prob !== null && prob >= 0.7 && prob <= 0.92) {
+        safeCandidates.push({
+          pickLabel: `Set 2: ${favName} +${safetyLine} Pts`,
+          marketGroup: 'Set 2 Safety HC',
+          strategyTag: `LIYAMADO +${safetyLine} SAFETY`,
+          prob,
+        });
+      }
+    }
+    if (favSet2Win >= 0.7 && favSet2Win <= 0.9) {
+      safeCandidates.push({
+        pickLabel: `Set 2: ${favName} Winner`,
+        marketGroup: 'Set 2 Winner',
+        strategyTag: 'LIYAMADO SET 2 ML',
+        prob: favSet2Win,
+      });
+    }
+
+    // Prefer hit rate closest to 78% sweet spot (fair odds ~1.28)
+    safeCandidates.sort((a, b) => Math.abs(a.prob - 0.78) - Math.abs(b.prob - 0.78));
+    const bestSafe = safeCandidates[0] ?? null;
+
+    if (bestSafe) {
+      const fairOdds = Number((1 / bestSafe.prob).toFixed(2));
+      const targetMinOdds = Number((fairOdds * 1.03).toFixed(2));
+      const winNote =
+        window === 'set1-live'
+          ? `Set 1 Live (${m.currentSetP1}–${m.currentSetP2}) → Advance Set 2 • `
+          : window === 'set2-live'
+            ? `Set 2 Live (${m.currentSetP1}–${m.currentSetP2}${set1Score ? `, S1 ${set1Score}` : ''}) • `
+            : 'Pre-Game Advance Set 2 • ';
+      out.push({
+        id: `tt-farm-safe-${m.id}`,
+        matchId: m.id,
+        league: m.league,
+        player1: m.player1,
+        player2: m.player2,
+        favoriteName: favName,
+        state: m.state,
+        window,
+        statusText: m.statusText,
+        setsP1: m.setsP1,
+        setsP2: m.setsP2,
+        currentSetP1: m.currentSetP1,
+        currentSetP2: m.currentSetP2,
+        set1Score,
+        tier: 'safe',
+        strategyTag: bestSafe.strategyTag,
+        pickLabel: bestSafe.pickLabel,
+        marketGroup: bestSafe.marketGroup,
+        modelProb: bestSafe.prob,
+        fairOdds,
+        targetMinOdds,
+        expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
+        expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
+        p1PointProb: Number(p1PointProb.toFixed(4)),
+        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
+        directUrl: m.directUrl,
+      });
+    }
+
+    // 2) VALUE FARM candidate (fair odds 1.55–2.15, hit rate 48%–66%: Set 2 Winner, -1.5/-2.5 HC, or O/U)
+    const valueCandidates: Array<{
+      pickLabel: string;
+      marketGroup: TableTennisSet2FarmPick['marketGroup'];
+      strategyTag: string;
+      prob: number;
+    }> = [];
+
+    if (favSet2Win >= 0.52 && favSet2Win <= 0.66) {
+      valueCandidates.push({
+        pickLabel: `Set 2: ${favName} Winner`,
+        marketGroup: 'Set 2 Winner',
+        strategyTag: 'SET 2 WINNER VALUE',
+        prob: favSet2Win,
+      });
+    }
+    for (const negLine of [-1.5, -2.5]) {
+      const prob = getFavHcProb(negLine);
+      if (prob !== null && prob >= 0.48 && prob <= 0.65) {
+        valueCandidates.push({
+          pickLabel: `Set 2: ${favName} ${negLine} Pts`,
+          marketGroup: 'Set 2 Handicap',
+          strategyTag: `LIYAMADO ${negLine} VALUE`,
+          prob,
+        });
+      }
+    }
+    for (const totRow of set2.totalPointsLadder) {
+      if (totRow.line >= 17.5 && totRow.line <= 19.5) {
+        if (totRow.overProb >= 0.54 && totRow.overProb <= 0.66) {
+          valueCandidates.push({
+            pickLabel: `Set 2: Over ${totRow.line} Pts`,
+            marketGroup: 'Set 2 Total',
+            strategyTag: 'SET 2 TOTAL VALUE',
+            prob: totRow.overProb,
+          });
+        }
+        if (totRow.underProb >= 0.54 && totRow.underProb <= 0.66) {
+          valueCandidates.push({
+            pickLabel: `Set 2: Under ${totRow.line} Pts`,
+            marketGroup: 'Set 2 Total',
+            strategyTag: 'SET 2 TOTAL VALUE',
+            prob: totRow.underProb,
+          });
+        }
+      }
+    }
+
+    valueCandidates.sort((a, b) => b.prob - a.prob);
+    const bestValue = valueCandidates[0] ?? null;
+
+    if (bestValue) {
+      const fairOdds = Number((1 / bestValue.prob).toFixed(2));
+      const targetMinOdds = Number((fairOdds * 1.04).toFixed(2));
+      const winNote =
+        window === 'set1-live'
+          ? `Set 1 Live (${m.currentSetP1}–${m.currentSetP2}) → Advance Set 2 • `
+          : window === 'set2-live'
+            ? `Set 2 Live (${m.currentSetP1}–${m.currentSetP2}${set1Score ? `, S1 ${set1Score}` : ''}) • `
+            : 'Pre-Game Advance Set 2 • ';
+      out.push({
+        id: `tt-farm-val-${m.id}`,
+        matchId: m.id,
+        league: m.league,
+        player1: m.player1,
+        player2: m.player2,
+        favoriteName: favName,
+        state: m.state,
+        window,
+        statusText: m.statusText,
+        setsP1: m.setsP1,
+        setsP2: m.setsP2,
+        currentSetP1: m.currentSetP1,
+        currentSetP2: m.currentSetP2,
+        set1Score,
+        tier: 'value',
+        strategyTag: bestValue.strategyTag,
+        pickLabel: bestValue.pickLabel,
+        marketGroup: bestValue.marketGroup,
+        modelProb: bestValue.prob,
+        fairOdds,
+        targetMinOdds,
+        expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
+        expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
+        p1PointProb: Number(p1PointProb.toFixed(4)),
+        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
+        directUrl: m.directUrl,
+      });
+    }
+  }
+
+  const windowRank = (w: TableTennisSet2FarmPick['window']): number =>
+    w === 'set1-live' ? 0 : w === 'set2-live' ? 1 : 2;
+
+  out.sort((a, b) => {
+    const wr = windowRank(a.window) - windowRank(b.window);
+    if (wr !== 0) return wr;
+    if (a.tier !== b.tier) return a.tier === 'safe' ? -1 : 1;
+    return b.modelProb - a.modelProb;
+  });
+
+  return out;
+}
+
 export async function fetchTableTennisBetSuggestions(forceRefresh = false): Promise<{
   sport: 'table-tennis';
   updatedAt: string;
@@ -3902,6 +4161,7 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
           liveCount,
           matches: limited,
           suggestions: buildTableTennisSuggestions(limited),
+          set2FarmPicks: buildTableTennisSet2FarmPicks(limited),
         };
         tableTennisCache = { expiresAt: now + 15_000, data };
         return data;
@@ -3921,6 +4181,7 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
     liveCount: 0,
     matches: TABLE_TENNIS_PRESETS,
     suggestions: buildTableTennisSuggestions(TABLE_TENNIS_PRESETS),
+    set2FarmPicks: buildTableTennisSet2FarmPicks(TABLE_TENNIS_PRESETS),
   };
   tableTennisCache = { expiresAt: now + 30_000, data: fallback };
   return fallback;
