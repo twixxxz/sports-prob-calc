@@ -4739,6 +4739,7 @@ function renderPropSuggestions(): void {
       const verdictClass = verdict === 'STRONG BET' ? 'val-bet' : verdict === 'VALUE PROP' ? 'live-val' : 'lean';
       const fairOdds = s.fairOdds ?? (s.modelProb > 0 ? Number((1 / s.modelProb).toFixed(2)) : 1.9);
       const edgeClass = s.edge > 0 ? 'pos' : 'neg';
+      const oneXBetPropsUrl = getOneXBetNbaPropsUrl(s.teamId, s.teamName);
 
       card.innerHTML = `
         <div class="team-prop-player-top">
@@ -4762,6 +4763,7 @@ function renderPropSuggestions(): void {
           <div class="suggestion-btns">
             <button type="button" class="btn ghost small btn-prop-lab">Prop Lab</button>
             <button type="button" class="btn secondary small btn-prop-add">+ Add</button>
+            <a class="btn ghost small" href="${oneXBetPropsUrl}" target="_blank" rel="noopener noreferrer">1xBet Props ↗</a>
           </div>
         </div>
       `;
@@ -4887,6 +4889,32 @@ let statraLastSelection: {
   l10Total: number;
   avg: number;
 } | null = null;
+
+function getOneXBetNbaPropsUrl(teamId?: string | null, teamName?: string | null): string {
+  const fallback = 'https://1xbet-ph-mobi.com/en/line/basketball/13589-nba';
+  const norm = (s?: string | null) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targetNorm = norm(teamName);
+
+  const matchInvolves = (m: LiveMatch): boolean => {
+    if (teamId && (m.homeTeamId === teamId || m.awayTeamId === teamId)) return true;
+    if (targetNorm.length >= 4) {
+      const h = norm(m.homeTeamName);
+      const a = norm(m.awayTeamName);
+      if (h.includes(targetNorm) || targetNorm.includes(h) || a.includes(targetNorm) || targetNorm.includes(a)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (selectedPropMatch?.oneXBetUrl && ((!teamId && !teamName) || matchInvolves(selectedPropMatch))) {
+    return selectedPropMatch.oneXBetUrl;
+  }
+  const byTeam = nbaMatchesCache.find((m) => m.oneXBetUrl && matchInvolves(m));
+  if (byTeam?.oneXBetUrl) return byTeam.oneXBetUrl;
+  if (selectedPropMatch?.oneXBetUrl) return selectedPropMatch.oneXBetUrl;
+  return fallback;
+}
 
 function getStatraGameStatVal(g: NbaPropSuggestion['recentGames'][number], stat: StatraStatKey): number {
   switch (stat) {
@@ -5145,6 +5173,10 @@ function renderStatraPicker(): void {
         avg: opt.avg,
       };
       previewEl.innerHTML = `<strong>${label}</strong> • Model <strong>${fmtPct(opt.modelProb)}</strong> • Fair <strong>${opt.fairOdds.toFixed(2)}</strong> • L10 Avg <strong>${opt.avg.toFixed(1)}</strong>`;
+      const statraLink = document.getElementById('statra-1xbet-link') as HTMLAnchorElement | null;
+      if (statraLink) {
+        statraLink.href = getOneXBetNbaPropsUrl(activePlayer.teamId, activePlayer.teamName);
+      }
     }
   }
 }
@@ -5152,6 +5184,10 @@ function renderStatraPicker(): void {
 function syncStatraPropsStudio(): void {
   const badge = document.getElementById('statra-status-badge');
   const { awayTeamName, homeTeamName, players } = getStatraPlayersPool();
+  const propLab1xLink = document.getElementById('prop-lab-1xbet-link') as HTMLAnchorElement | null;
+  if (propLab1xLink) {
+    propLab1xLink.href = getOneXBetNbaPropsUrl(currentNbaPlayerMeta?.teamId, currentNbaPlayerMeta?.teamName);
+  }
   if (badge) {
     badge.textContent =
       players.length > 0
@@ -5662,6 +5698,13 @@ async function loadNbaPlayer(
 }
 
 function updateNbaProp(): void {
+  const propLab1xLink = document.getElementById('prop-lab-1xbet-link') as HTMLAnchorElement | null;
+  if (propLab1xLink) {
+    propLab1xLink.href = getOneXBetNbaPropsUrl(
+      currentNbaPlayerMeta?.teamId,
+      currentNbaPlayerMeta?.teamName ?? currentNbaPlayerStats?.teamName,
+    );
+  }
   const errorEl = getEl('prop-error');
   errorEl.classList.add('hidden');
   errorEl.textContent = '';

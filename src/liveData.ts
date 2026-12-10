@@ -514,6 +514,27 @@ export async function fetchLeagueLiveData(
       leagueLabel: leagueMeta.label,
     }));
 
+    // Attach exact 1xBet PH match deep-links (e.g. /en/line/basketball/13589-nba/<id>-<slug>) for NBA games
+    if (sport === 'basketball' && league === 'nba' && matches.length > 0) {
+      try {
+        const dirItems = await fetchOneXBetSportDirectory('basketball');
+        if (dirItems.length > 0) {
+          for (const m of matches) {
+            const hit = dirItems.find(
+              (it) =>
+                (teamWordsMatch(m.homeTeamName, it.o1) && teamWordsMatch(m.awayTeamName, it.o2)) ||
+                (teamWordsMatch(m.homeTeamName, it.o2) && teamWordsMatch(m.awayTeamName, it.o1)),
+            );
+            if (hit) {
+              m.oneXBetUrl = hit.url;
+            }
+          }
+        }
+      } catch {
+        // Optional 1xBet link enrichment
+      }
+    }
+
     const data: LeagueLiveResponse = {
       sport,
       league,
