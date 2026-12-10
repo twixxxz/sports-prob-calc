@@ -23,6 +23,7 @@ import {
   type TableTennisSingleSetResult,
 } from './math.js';
 import type {
+  BasketballSafeAltPick,
   EnrichedLiveGame,
   GlobalFootballTeamResult,
   LeagueLiveResponse,
@@ -4512,6 +4513,102 @@ function renderSportPicks(sport: SportKey): void {
   }
 }
 
+let bbSafeAltPicks: BasketballSafeAltPick[] = [];
+let bbSafeAltFilter: 'all' | 'spread' | 'total' | 'live' = 'all';
+
+function renderBasketballSafeAltPicks(): void {
+  const listEl = document.getElementById('bb-safe-list');
+  const statusEl = document.getElementById('bb-safe-status');
+  if (!listEl || !statusEl) return;
+
+  const filtered = bbSafeAltPicks.filter((p) => {
+    if (bbSafeAltFilter === 'spread') return p.category === 'spread';
+    if (bbSafeAltFilter === 'total') return p.category === 'total';
+    if (bbSafeAltFilter === 'live') return p.state === 'in';
+    return true;
+  });
+
+  const spCount = bbSafeAltPicks.filter((p) => p.category === 'spread').length;
+  const totCount = bbSafeAltPicks.filter((p) => p.category === 'total').length;
+  statusEl.textContent =
+    bbSafeAltPicks.length > 0
+      ? `${bbSafeAltPicks.length} safe spots • ${spCount} Spread • ${totCount} Total`
+      : 'No 68%–76% Safe Alt spots right now';
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<span class="match-empty">No matching Safe Alt Basketball picks right now — switch filter or refresh.</span>';
+    return;
+  }
+
+  for (const p of filtered.slice(0, 12)) {
+    const card = document.createElement('div');
+    card.className = p.state === 'in' ? 'pick-card is-live' : 'pick-card';
+    const scoreBadge =
+      p.state === 'in' ? `<span class="pick-score-badge">${p.awayScore}–${p.homeScore}</span>` : '';
+    const timeText = p.state === 'in' ? `LIVE • ${p.statusText}` : p.statusText;
+    const isCold = p.strategyTag === 'COLD Q1 LIVE OVER';
+
+    card.innerHTML = `
+      <div class="pick-card-top">
+        <span class="pick-league-pill">${p.leagueName} • ${p.strategyTag}</span>
+        <span class="pick-verdict-pill ${isCold ? 'live-val' : 'val-bet'}">${isCold ? 'LIVE +EV' : 'SAFE FARM'}</span>
+      </div>
+      <div class="pick-matchup">
+        <span>${p.awayTeamName} @ ${p.homeTeamName}</span>
+        ${scoreBadge}
+      </div>
+      <div class="pick-rec-box">
+        <span class="pick-rec-label">${p.pickLabel}</span>
+        <span class="pick-rec-market">${p.category === 'spread' ? 'Alt Spread' : 'Alt Total'}</span>
+      </div>
+      <div class="pick-metrics">
+        <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
+        <span>Proj ${p.expectedAway}–${p.expectedHome}</span>
+      </div>
+      <p class="pick-summary">${p.summary}</p>
+      <div class="pick-card-foot">
+        <span class="pick-time ${p.state === 'in' ? 'live' : ''}">${timeText}</span>
+        <button type="button" class="btn secondary small bb-safe-load-btn">Load Alt Line</button>
+      </div>
+    `;
+
+    card.querySelector<HTMLButtonElement>('.bb-safe-load-btn')?.addEventListener('click', () => {
+      void loadPickIntoCalculator({
+        id: p.id,
+        sport: 'basketball',
+        league: p.league,
+        leagueName: p.leagueName,
+        matchId: p.matchId,
+        homeTeamId: p.homeTeamId,
+        homeTeamName: p.homeTeamName,
+        awayTeamId: p.awayTeamId,
+        awayTeamName: p.awayTeamName,
+        homeScore: p.homeScore,
+        awayScore: p.awayScore,
+        state: p.state,
+        statusText: p.statusText,
+        liveMinute: null,
+        pickLabel: p.pickLabel,
+        marketGroup: p.category === 'spread' ? 'Spread' : 'Total',
+        modelProb: p.modelProb,
+        fairOdds: p.fairOdds,
+        bookOdds: p.targetMinOdds,
+        ev: 0.03,
+        edge: 0.03,
+        verdict: 'VALUE BET',
+        summary: p.summary,
+        spreadLine: p.category === 'spread' ? p.altLine : null,
+        totalLine: p.category === 'total' ? p.altLine : null,
+      });
+    });
+
+    listEl.appendChild(card);
+  }
+}
+
 async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<void> {
   const prefix = sport === 'football' ? 'fb' : 'bb';
   const statusEl = getEl(`${prefix}-picks-status`);
@@ -4525,6 +4622,7 @@ async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<vo
     const res = await fetch(`/api/suggestions?sport=${encodeURIComponent(sport)}${forceRefresh ? '&refresh=1' : ''}`);
     const payload = (await res.json()) as {
       picks?: SportBetSuggestion[];
+      safeAltPicks?: BasketballSafeAltPick[];
       liveCount?: number;
       leaguesScanned?: number;
       error?: string;
@@ -4537,6 +4635,10 @@ async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<vo
     const liveCount = payload.liveCount ?? payload.picks.filter((p) => p.state === 'in').length;
     statusEl.textContent = `${liveCount} live • ${payload.picks.length} picks (${payload.leaguesScanned ?? 0} leagues)`;
     renderSportPicks(sport);
+    if (sport === 'basketball') {
+      bbSafeAltPicks = payload.safeAltPicks ?? [];
+      renderBasketballSafeAltPicks();
+    }
   } catch (err) {
     statusEl.textContent = 'Picks unavailable';
     listEl.innerHTML = `<span class="match-empty">Could not load ${sport} picks (${err instanceof Error ? err.message : 'error'}).</span>`;
@@ -7251,11 +7353,58 @@ document.addEventListener('DOMContentLoaded', () => {
     applyPanelSectionView(
       {
         picks: ['bb-picks-card'],
+        'safe-alt': ['bb-safe-farm-card'],
         matches: ['bb-selector-card'],
         calculator: ['bb-calculator-grid'],
       },
       val,
     );
+  });
+
+  // Safe Basketball / NBA Alt Farm filter chips + Best 2-Leg Safe Double
+  const bbSafeFilters: Array<{ id: string; mode: 'all' | 'spread' | 'total' | 'live' }> = [
+    { id: 'bb-safe-all', mode: 'all' },
+    { id: 'bb-safe-spread', mode: 'spread' },
+    { id: 'bb-safe-total', mode: 'total' },
+    { id: 'bb-safe-live', mode: 'live' },
+  ];
+  for (const item of bbSafeFilters) {
+    document.getElementById(item.id)?.addEventListener('click', () => {
+      bbSafeAltFilter = item.mode;
+      for (const other of bbSafeFilters) {
+        const el = document.getElementById(other.id);
+        const active = other.mode === item.mode;
+        el?.classList.toggle('active', active);
+        el?.setAttribute('aria-pressed', String(active));
+      }
+      renderBasketballSafeAltPicks();
+    });
+  }
+
+  document.getElementById('bb-safe-double')?.addEventListener('click', () => {
+    const chosen: BasketballSafeAltPick[] = [];
+    const usedMatches = new Set<string>();
+    for (const p of bbSafeAltPicks) {
+      if (usedMatches.has(p.matchId)) continue;
+      usedMatches.add(p.matchId);
+      chosen.push(p);
+      if (chosen.length >= 2) break;
+    }
+    if (chosen.length === 0) return;
+    for (const p of chosen) {
+      bbAdvancePicks.unshift({
+        id: `${Date.now()}-bbsafe-${p.matchId}-${p.category}`,
+        league: p.leagueName,
+        matchup: `${p.awayTeamName} @ ${p.homeTeamName}`,
+        pickLabel: `${p.pickLabel} (Take ≥${p.targetMinOdds.toFixed(2)})`,
+        modelProb: p.modelProb,
+        bookOdds: p.targetMinOdds,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    saveBasketballAdvancePicks();
+    renderBasketballAdvancePicks();
+    document.getElementById('bb-advance-picks-list')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   document.getElementById('nba-section-select')?.addEventListener('change', (ev) => {

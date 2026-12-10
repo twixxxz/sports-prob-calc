@@ -425,6 +425,7 @@
               <select id="bb-section-select" aria-label="Select Basketball UI section" style="min-width: 240px;">
                 <option value="all">All Sections (Collapsible)</option>
                 <option value="picks">Top Live &amp; Upcoming Bets</option>
+                <option value="safe-alt">Safe NBA / Basketball Alt Farm (68%–76%)</option>
                 <option value="matches">Live Games &amp; Team Selector</option>
                 <option value="calculator">Model Calculator &amp; Handicap Board</option>
               </select>
@@ -456,6 +457,29 @@
           </div>
           <div id="bb-picks-list" class="picks-grid">
             <span class="match-empty">Scanning live &amp; today's basketball games...</span>
+          </div>
+        </div>
+
+        <!-- SAFE NBA & BASKETBALL ALT HANDICAP / OVER-UNDER FARM (68%-76% PROFITABLE SWEET SPOT) -->
+        <div class="card picks-board-card" id="bb-safe-farm-card">
+          <div class="card-header">
+            <div>
+              <h2>Safe NBA &amp; Basketball Alt Farm (68%–76% Sweet Spot)</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Safest profitable Alt Spreads (Fav Buy-Down / Dog +Cushion) &amp; Alt Totals (6–10pt cushion, ~1.32–1.48 fair odds)</p>
+            </div>
+            <div class="live-toolbar">
+              <div class="mode-toggle" role="group" aria-label="Safe Basketball Alt Farm filter">
+                <button id="bb-safe-all" class="chip active" type="button" aria-pressed="true">All Safe</button>
+                <button id="bb-safe-spread" class="chip" type="button" aria-pressed="false">Alt Spread</button>
+                <button id="bb-safe-total" class="chip" type="button" aria-pressed="false">Alt Total (O/U)</button>
+                <button id="bb-safe-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+              </div>
+              <button id="bb-safe-double" class="btn secondary small" type="button">+ Best 2-Leg Safe Double</button>
+              <span id="bb-safe-status" class="badge">Scanning Safe Alt lines...</span>
+            </div>
+          </div>
+          <div id="bb-safe-list" class="picks-grid">
+            <span class="match-empty">Scanning NBA, PBA, KBL, B.League &amp; global games for 68%–76% Safe Alt spots...</span>
           </div>
         </div>
 

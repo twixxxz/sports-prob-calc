@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildBasketballMatchSuggestions,
+  buildBasketballSafeAltPicks,
   buildFootballMatchSuggestions,
   buildSuggestionsFromPlayer,
   buildTableTennisSet2FarmPicks,
@@ -1079,6 +1080,44 @@ test('parseEspnSummaryToEnrichedGame includes player shots, rebounds, and free t
   assert.ok(texts.some((t) => t.includes('[REB]') && t.includes('Anthony Davis')));
   assert.ok(texts.some((t) => t.includes('[3PT MISS]') && t.includes('Jayson Tatum')));
 });
+
+test('buildBasketballSafeAltPicks finds 68%-78% Safe Alt Spread and Alt Total spots', () => {
+  const safe = buildBasketballSafeAltPicks({
+    sport: 'basketball',
+    league: 'nba',
+    leagueName: 'NBA',
+    updatedAt: new Date().toISOString(),
+    leagueAvgScored: 114.0,
+    teams: [
+      { id: '2', name: 'Boston Celtics', shortName: 'Celtics', record: '20-4', gamesPlayed: 24, avgScored: 120.5, avgAllowed: 108.0 },
+      { id: '27', name: 'Washington Wizards', shortName: 'Wizards', record: '5-19', gamesPlayed: 24, avgScored: 107.0, avgAllowed: 121.0 },
+    ],
+    matches: [
+      {
+        id: 'nba-test-1',
+        shortName: 'Wizards @ Celtics',
+        statusText: '8:00 AM PHT',
+        state: 'pre',
+        liveMinute: null,
+        homeTeamId: '2',
+        homeTeamName: 'Boston Celtics',
+        homeScore: '',
+        awayTeamId: '27',
+        awayTeamName: 'Washington Wizards',
+        awayScore: '',
+        odds: { homeDecimal: 1.18, drawDecimal: null, awayDecimal: 4.8, overUnderLine: 228.5, homeSpread: -11.5 },
+      },
+    ],
+  });
+
+  const sp = safe.find((p) => p.category === 'spread');
+  const tot = safe.find((p) => p.category === 'total');
+  assert.ok(sp, 'Expected a Safe Alt Spread pick');
+  assert.ok(sp.modelProb >= 0.68 && sp.modelProb <= 0.78, `Expected 68%-78% spread hit rate, got ${sp.modelProb}`);
+  assert.ok(tot, 'Expected a Safe Alt Total pick');
+  assert.ok(tot.modelProb >= 0.68 && tot.modelProb <= 0.78, `Expected 68%-78% total hit rate, got ${tot.modelProb}`);
+});
+
 
 
 

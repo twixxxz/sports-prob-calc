@@ -1901,12 +1901,264 @@ export function buildBasketballMatchSuggestions(data: LeagueLiveResponse): Sport
   return out;
 }
 
-const sportSuggestionsCache = new Map<SportKey, { expiresAt: number; updatedAt: string; picks: SportBetSuggestion[] }>();
+export interface BasketballSafeAltPick {
+  id: string;
+  league: string;
+  leagueName: string;
+  matchId: string;
+  homeTeamId: string;
+  homeTeamName: string;
+  awayTeamId: string;
+  awayTeamName: string;
+  homeScore: string;
+  awayScore: string;
+  state: 'pre' | 'in';
+  statusText: string;
+  category: 'spread' | 'total';
+  strategyTag: 'FAV ALT BUY-DOWN' | 'DOG +CUSHION' | 'SAFE ALT OVER' | 'SAFE ALT UNDER' | 'COLD Q1 LIVE OVER';
+  pickLabel: string;
+  altLine: number;
+  modelProb: number;
+  fairOdds: number;
+  targetMinOdds: number;
+  expectedHome: number;
+  expectedAway: number;
+  expectedTotal: number;
+  summary: string;
+}
+
+export function buildBasketballSafeAltPicks(data: LeagueLiveResponse): BasketballSafeAltPick[] {
+  const teamMap = new Map(data.teams.map((t) => [t.id, t]));
+  const out: BasketballSafeAltPick[] = [];
+  const totalGameMinutes = data.league === 'nba' || data.league === 'pba' ? 48 : 40;
+
+  for (const m of data.matches) {
+    if (m.state === 'post') continue;
+    const home = teamMap.get(m.homeTeamId);
+    const away = teamMap.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const isLive = m.state === 'in';
+    const curHome = isLive ? Number(m.homeScore) || 0 : 0;
+    const curAway = isLive ? Number(m.awayScore) || 0 : 0;
+    const parsedRem = isLive ? parseBasketballRemainingMinutes(m.statusText, m.state, data.league) : null;
+    const remMin = isLive ? (parsedRem?.remainingMinutes ?? totalGameMinutes * 0.5) : totalGameMinutes;
+    const isEarlyGame = isLive && remMin >= totalGameMinutes * 0.52;
+
+    const evalAt = (spLine: number, totLine: number) =>
+      isLive
+        ? computeLiveBasketballModel({
+            homeScored: home.avgScored,
+            homeAllowed: home.avgAllowed,
+            awayScored: away.avgScored,
+            awayAllowed: away.avgAllowed,
+            homeCourtAdvantage: 3.0,
+            homeSpreadLine: spLine,
+            totalPointsLine: totLine,
+            marginStdDev: 11.5,
+            totalStdDev: 18.0,
+            currentHomeScore: curHome,
+            currentAwayScore: curAway,
+            remainingMinutes: remMin,
+            totalMinutes: parsedRem?.totalMinutes ?? totalGameMinutes,
+            isLive: true,
+          })
+        : computeBasketballModel({
+            homeScored: home.avgScored,
+            homeAllowed: home.avgAllowed,
+            awayScored: away.avgScored,
+            awayAllowed: away.avgAllowed,
+            homeCourtAdvantage: 3.0,
+            homeSpreadLine: spLine,
+            totalPointsLine: totLine,
+            marginStdDev: 11.5,
+            totalStdDev: 18.0,
+          });
+
+    const base = evalAt(0, Math.round(home.avgScored + away.avgScored) + 0.5);
+    const expMargin = base.expectedHomePoints - base.expectedAwayPoints; // positive = Home fav
+    const expTotal = base.expectedTotal;
+    const favIsHome = expMargin >= 0;
+    const favName = favIsHome ? home.shortName : away.shortName;
+    const dogName = favIsHome ? away.shortName : home.shortName;
+    const absMargin = Math.abs(expMargin);
+
+    // 1) SAFE ALT SPREAD (target 68%–77% hit rate, sweet spot 73% -> Fair ~1.37)
+    const spreadCands: Array<{
+      strategyTag: 'FAV ALT BUY-DOWN' | 'DOG +CUSHION';
+      pickLabel: string;
+      altLine: number;
+      prob: number;
+    }> = [];
+
+    if (absMargin >= 4.5) {
+      // Favorite Alt Buy-Down: dynamically buy 5–9 pts of safety off projected margin + key lines
+      const favLineSet = new Set<number>([-4.5, -3.5, -2.5, -1.5, 1.5]);
+      for (const cushion of [5, 6, 7, 8, 9]) {
+        favLineSet.add(Math.floor(-absMargin + cushion) + 0.5);
+      }
+      for (const favAlt of favLineSet) {
+        const homeSp = favIsHome ? favAlt : -favAlt;
+        const r = evalAt(homeSp, expTotal);
+        const prob = favIsHome ? r.homeSpreadCover : r.awaySpreadCover;
+        if (prob >= 0.68 && prob <= 0.78) {
+          const lbl = favAlt >= 0 ? `+${favAlt}` : `${favAlt}`;
+          spreadCands.push({
+            strategyTag: 'FAV ALT BUY-DOWN',
+            pickLabel: `${favName} ${lbl} (Alt Spread)`,
+            altLine: homeSp,
+            prob,
+          });
+        }
+      }
+    }
+
+    // Underdog Cushion (+6.5, +8.5, +10.5, +12.5)
+    for (const dogAlt of [6.5, 8.5, 10.5, 12.5]) {
+      const homeSp = favIsHome ? -dogAlt : dogAlt;
+      const r = evalAt(homeSp, expTotal);
+      const prob = favIsHome ? r.awaySpreadCover : r.homeSpreadCover;
+      if (prob >= 0.68 && prob <= 0.77) {
+        spreadCands.push({
+          strategyTag: 'DOG +CUSHION',
+          pickLabel: `${dogName} +${dogAlt} (Alt Cushion)`,
+          altLine: homeSp,
+          prob,
+        });
+      }
+    }
+
+    spreadCands.sort((a, b) => Math.abs(a.prob - 0.73) - Math.abs(b.prob - 0.73));
+    const bestSpread = spreadCands[0] ?? null;
+
+    if (bestSpread) {
+      const fairOdds = Number((1 / bestSpread.prob).toFixed(2));
+      const targetMinOdds = Number((fairOdds * 1.03).toFixed(2));
+      const liveNote = isLive ? `Live ${m.statusText} (${m.awayScore}–${m.homeScore}) • ` : '';
+      out.push({
+        id: `bb-safe-sp-${data.league}-${m.id}`,
+        league: data.league,
+        leagueName: data.leagueName,
+        matchId: m.id,
+        homeTeamId: m.homeTeamId,
+        homeTeamName: m.homeTeamName,
+        awayTeamId: m.awayTeamId,
+        awayTeamName: m.awayTeamName,
+        homeScore: m.homeScore,
+        awayScore: m.awayScore,
+        state: isLive ? 'in' : 'pre',
+        statusText: m.statusText,
+        category: 'spread',
+        strategyTag: bestSpread.strategyTag,
+        pickLabel: bestSpread.pickLabel,
+        altLine: bestSpread.altLine,
+        modelProb: bestSpread.prob,
+        fairOdds,
+        targetMinOdds,
+        expectedHome: Number(base.expectedHomePoints.toFixed(1)),
+        expectedAway: Number(base.expectedAwayPoints.toFixed(1)),
+        expectedTotal: Number(expTotal.toFixed(1)),
+        summary: `${liveNote}Proj ${base.expectedAwayPoints.toFixed(1)}–${base.expectedHomePoints.toFixed(1)} • Take at ≥${targetMinOdds.toFixed(2)} for +EV`,
+      });
+    }
+
+    // 2) SAFE ALT TOTAL (buy 6–10 pts cushion off main/projected total; target 68%–77%)
+    const mainTot = m.odds?.overUnderLine ?? Math.round(expTotal) + 0.5;
+    const isColdQ1 =
+      isEarlyGame && curHome + curAway < mainTot * (1 - remMin / totalGameMinutes) - 6;
+
+    const totCands: Array<{
+      strategyTag: 'SAFE ALT OVER' | 'SAFE ALT UNDER' | 'COLD Q1 LIVE OVER';
+      pickLabel: string;
+      altLine: number;
+      prob: number;
+    }> = [];
+
+    for (const offset of [-10, -8, -6]) {
+      const line = Math.floor(mainTot + offset) + 0.5;
+      if (line < 80) continue;
+      const r = evalAt(0, line);
+      if (r.overTotal >= 0.68 && r.overTotal <= 0.77) {
+        totCands.push({
+          strategyTag: isColdQ1 ? 'COLD Q1 LIVE OVER' : 'SAFE ALT OVER',
+          pickLabel: `Alt Over ${line} Pts`,
+          altLine: line,
+          prob: r.overTotal,
+        });
+      }
+    }
+    for (const offset of [6, 8, 10]) {
+      const line = Math.floor(mainTot + offset) + 0.5;
+      const r = evalAt(0, line);
+      if (r.underTotal >= 0.68 && r.underTotal <= 0.77) {
+        totCands.push({
+          strategyTag: 'SAFE ALT UNDER',
+          pickLabel: `Alt Under ${line} Pts`,
+          altLine: line,
+          prob: r.underTotal,
+        });
+      }
+    }
+
+    totCands.sort((a, b) => {
+      const aCold = a.strategyTag === 'COLD Q1 LIVE OVER' ? 0 : 1;
+      const bCold = b.strategyTag === 'COLD Q1 LIVE OVER' ? 0 : 1;
+      if (aCold !== bCold) return aCold - bCold;
+      return Math.abs(a.prob - 0.725) - Math.abs(b.prob - 0.725);
+    });
+    const bestTot = totCands[0] ?? null;
+
+    if (bestTot) {
+      const fairOdds = Number((1 / bestTot.prob).toFixed(2));
+      const targetMinOdds = Number((fairOdds * 1.03).toFixed(2));
+      const liveNote = isLive ? `Live ${m.statusText} (${m.awayScore}–${m.homeScore}) • ` : '';
+      out.push({
+        id: `bb-safe-tot-${data.league}-${m.id}`,
+        league: data.league,
+        leagueName: data.leagueName,
+        matchId: m.id,
+        homeTeamId: m.homeTeamId,
+        homeTeamName: m.homeTeamName,
+        awayTeamId: m.awayTeamId,
+        awayTeamName: m.awayTeamName,
+        homeScore: m.homeScore,
+        awayScore: m.awayScore,
+        state: isLive ? 'in' : 'pre',
+        statusText: m.statusText,
+        category: 'total',
+        strategyTag: bestTot.strategyTag,
+        pickLabel: bestTot.pickLabel,
+        altLine: bestTot.altLine,
+        modelProb: bestTot.prob,
+        fairOdds,
+        targetMinOdds,
+        expectedHome: Number(base.expectedHomePoints.toFixed(1)),
+        expectedAway: Number(base.expectedAwayPoints.toFixed(1)),
+        expectedTotal: Number(expTotal.toFixed(1)),
+        summary: `${liveNote}Proj Total ${expTotal.toFixed(1)} (Main ${mainTot}) • Take at ≥${targetMinOdds.toFixed(2)} for +EV`,
+      });
+    }
+  }
+
+  return out;
+}
+
+const sportSuggestionsCache = new Map<
+  SportKey,
+  { expiresAt: number; updatedAt: string; picks: SportBetSuggestion[]; safeAltPicks?: BasketballSafeAltPick[] }
+>();
 
 export async function fetchSportBetSuggestions(
   sport: SportKey,
   forceRefresh = false,
-): Promise<{ sport: SportKey; updatedAt: string; leaguesScanned: number; liveCount: number; picks: SportBetSuggestion[] }> {
+): Promise<{
+  sport: SportKey;
+  updatedAt: string;
+  leaguesScanned: number;
+  liveCount: number;
+  picks: SportBetSuggestion[];
+  safeAltPicks?: BasketballSafeAltPick[];
+}> {
   const now = Date.now();
   const cached = sportSuggestionsCache.get(sport);
   const leagueKeys = sport === 'football' ? [...TOP_FOOTBALL_SCAN_LEAGUES] : [...TOP_BASKETBALL_SCAN_LEAGUES];
@@ -1918,18 +2170,24 @@ export async function fetchSportBetSuggestions(
       leaguesScanned: leagueKeys.length,
       liveCount: cached.picks.filter((p) => p.state === 'in').length,
       picks: cached.picks,
+      ...(cached.safeAltPicks ? { safeAltPicks: cached.safeAltPicks } : {}),
     };
   }
 
   const settled = await mapInBatches(leagueKeys, 5, 60, async (league) => {
     const data = await fetchLeagueLiveData(sport, league, forceRefresh);
-    return sport === 'football' ? buildFootballMatchSuggestions(data) : buildBasketballMatchSuggestions(data);
+    return {
+      picks: sport === 'football' ? buildFootballMatchSuggestions(data) : buildBasketballMatchSuggestions(data),
+      safeAlt: sport === 'basketball' ? buildBasketballSafeAltPicks(data) : [],
+    };
   });
 
   const picks: SportBetSuggestion[] = [];
+  const safeAltAll: BasketballSafeAltPick[] = [];
   for (const r of settled) {
     if (r.status === 'fulfilled') {
-      picks.push(...r.value);
+      picks.push(...r.value.picks);
+      safeAltAll.push(...r.value.safeAlt);
     }
   }
 
@@ -1943,9 +2201,26 @@ export async function fetchSportBetSuggestions(
     return b.modelProb - a.modelProb;
   });
 
+  safeAltAll.sort((a, b) => {
+    const aNba = a.league === 'nba' ? 0 : 1;
+    const bNba = b.league === 'nba' ? 0 : 1;
+    if (a.state !== b.state) return a.state === 'in' ? -1 : 1;
+    const aCold = a.strategyTag === 'COLD Q1 LIVE OVER' ? 0 : 1;
+    const bCold = b.strategyTag === 'COLD Q1 LIVE OVER' ? 0 : 1;
+    if (aCold !== bCold) return aCold - bCold;
+    if (aNba !== bNba) return aNba - bNba;
+    return Math.abs(a.modelProb - 0.73) - Math.abs(b.modelProb - 0.73);
+  });
+
   const top = picks.slice(0, 24);
+  const topSafeAlt = sport === 'basketball' ? safeAltAll.slice(0, 24) : undefined;
   const updatedAt = new Date().toISOString();
-  sportSuggestionsCache.set(sport, { expiresAt: now + 60_000, updatedAt, picks: top });
+  sportSuggestionsCache.set(sport, {
+    expiresAt: now + 60_000,
+    updatedAt,
+    picks: top,
+    ...(topSafeAlt ? { safeAltPicks: topSafeAlt } : {}),
+  });
 
   return {
     sport,
@@ -1953,6 +2228,7 @@ export async function fetchSportBetSuggestions(
     leaguesScanned: leagueKeys.length,
     liveCount: top.filter((p) => p.state === 'in').length,
     picks: top,
+    ...(topSafeAlt ? { safeAltPicks: topSafeAlt } : {}),
   };
 }
 
