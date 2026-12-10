@@ -442,14 +442,10 @@
           </div>
           <div id="bb-live-matches-wrap" class="live-matches-wrap">
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
-              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Matches (or click any 2 teams below for an Advance Matchup):</span>
+              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Matches (click to load):</span>
               <button id="bb-swap-teams" class="btn ghost small" type="button">Swap Home / Away</button>
             </div>
             <div id="bb-live-matches" class="match-strip"></div>
-            <div id="bb-quick-teams-wrap" class="bb-quick-teams-wrap hidden">
-              <span id="bb-quick-teams-hint" class="bb-quick-teams-hint">Advance Matchup Picker — click Home team, then Away team:</span>
-              <div id="bb-quick-teams" class="match-strip"></div>
-            </div>
           </div>
           <p id="bb-live-error" class="error-msg hidden" role="alert"></p>
         </div>
@@ -653,6 +649,14 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <div id="bb-quick-teams-wrap" class="card bb-quick-teams-card hidden">
+          <div class="card-header">
+            <h2>Advance Matchup Picker (All League Teams)</h2>
+          </div>
+          <span id="bb-quick-teams-hint" class="bb-quick-teams-hint">Advance Matchup Picker — click Home team, then Away team:</span>
+          <div id="bb-quick-teams" class="match-strip bb-quick-teams-scroll"></div>
         </div>
       </section>
 
