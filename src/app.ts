@@ -293,6 +293,72 @@ function applyBasketballTeams(homeId: string, awayId: string): void {
   updateBasketball();
 }
 
+function autoPairBasketballOpponent(changedSide: 'home' | 'away'): void {
+  const homeSel = getSelect('bb-home-team');
+  const awaySel = getSelect('bb-away-team');
+  const pickedId = changedSide === 'home' ? homeSel.value : awaySel.value;
+  const pickedTeam = findTeam('basketball', pickedId);
+  const pickedNorm = (pickedTeam?.name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const pool: LiveMatch[] = [
+    ...(liveBoardState.basketball.mergedMatches ?? []),
+    ...(liveState.basketball.data?.matches ?? []),
+  ];
+
+  const isTeamInSide = (teamId: string, teamName: string): boolean => {
+    if (pickedId && teamId === pickedId) return true;
+    const n = teamName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!pickedNorm || !n) return false;
+    return n === pickedNorm || (n.length >= 5 && pickedNorm.includes(n)) || (pickedNorm.length >= 5 && n.includes(pickedNorm));
+  };
+
+  const matched = pool.find(
+    (m) => isTeamInSide(m.homeTeamId, m.homeTeamName) || isTeamInSide(m.awayTeamId, m.awayTeamName),
+  );
+
+  if (matched) {
+    const { homeId, awayId } = ensureMatchTeamsInState('basketball', matched);
+    const pickedIsMatchHome = isTeamInSide(matched.homeTeamId, matched.homeTeamName);
+    if (changedSide === 'home') {
+      homeSel.value = pickedIsMatchHome ? homeId : awayId;
+      awaySel.value = pickedIsMatchHome ? awayId : homeId;
+    } else {
+      awaySel.value = pickedIsMatchHome ? homeId : awayId;
+      homeSel.value = pickedIsMatchHome ? awayId : homeId;
+    }
+    liveState.basketball.selectedMatchId = matched.id;
+    const targetLeague = matched.leagueKey || getSelect('bb-league').value;
+    if (matched.odds?.homeDecimal) getInput('bb-odds-home').value = matched.odds.homeDecimal.toFixed(2);
+    if (matched.odds?.awayDecimal) getInput('bb-odds-away').value = matched.odds.awayDecimal.toFixed(2);
+    if (matched.odds?.overUnderLine) getInput('bb-total-line').value = String(matched.odds.overUnderLine);
+    if (matched.odds?.homeSpread !== null && matched.odds?.homeSpread !== undefined) {
+      getInput('bb-spread-line').value = String(matched.odds.homeSpread);
+    }
+    syncBasketballLiveMatch(matched, targetLeague);
+    applyBasketballTeams(homeSel.value, awaySel.value);
+    if (liveState.basketball.data) {
+      renderMatchStrip('basketball', liveBoardState.basketball.mergedMatches ?? liveState.basketball.data.matches);
+    }
+    return;
+  }
+
+  // Fallback when the picked team has no live/scheduled match today: just prevent home === away
+  liveState.basketball.selectedMatchId = null;
+  selectedBasketballMatch = null;
+  setBasketballLiveMode(false);
+  if (homeSel.value && homeSel.value === awaySel.value) {
+    const alt = (liveState.basketball.data?.teams ?? []).find((t) => t.id !== pickedId);
+    if (alt) {
+      if (changedSide === 'home') awaySel.value = alt.id;
+      else homeSel.value = alt.id;
+    }
+  }
+  applyBasketballTeams(homeSel.value, awaySel.value);
+  if (liveState.basketball.data) {
+    renderMatchStrip('basketball', liveBoardState.basketball.mergedMatches ?? liveState.basketball.data.matches);
+  }
+}
+
 function populateTeamSelect(
   select: HTMLSelectElement,
   teams: LiveTeamStats[],
@@ -351,36 +417,162 @@ function formatSourceBadgeLabel(src: string): string {
   }
 }
 
-function selectLiveMatch(sport: SportKey, m: LiveMatch, allMatches: LiveMatch[], scrollToCenter = false): void {
+function ensureMatchTeamsInState(
+  sport: SportKey,
+  m: LiveMatch,
+): { homeId: string; awayId: string } {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const homeSel = getSelect(`${prefix}-home-team`);
+  const awaySel = getSelect(`${prefix}-away-team`);
+  const data = liveState[sport].data;
+  const teams = data?.teams ?? [];
+
+  const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const findExisting = (id: string, name: string): LiveTeamStats | undefined => {
+    const byId = teams.find((t) => t.id === id);
+    if (byId) return byId;
+    const n = normName(name);
+    if (!n) return undefined;
+    return teams.find((t) => {
+      const tn = normName(t.name);
+      const sn = normName(t.shortName);
+      return tn === n || sn === n || (tn.length >= 4 && n.includes(tn)) || (n.length >= 4 && tn.includes(n));
+    });
+  };
+
+  let homeTeam = findExisting(m.homeTeamId, m.homeTeamName);
+  let awayTeam = findExisting(m.awayTeamId, m.awayTeamName);
+
+  const ensureOption = (sel: HTMLSelectElement, team: LiveTeamStats): void => {
+    if (!Array.from(sel.options).some((o) => o.value === team.id)) {
+      const opt = document.createElement('option');
+      opt.value = team.id;
+      const unit = sport === 'football' ? 'GF' : 'PPG';
+      opt.textContent = `${team.name} (${team.record} • ${team.avgScored} ${unit} / ${team.avgAllowed} allowed)`;
+      sel.appendChild(opt);
+    }
+  };
+
+  if (!homeTeam || !awayTeam) {
+    if (sport === 'basketball') {
+      const totalEst =
+        m.odds?.overUnderLine && m.odds.overUnderLine >= 90 && m.odds.overUnderLine <= 265
+          ? m.odds.overUnderLine
+          : 175;
+      const spreadEst =
+        m.odds?.homeSpread !== null && m.odds?.homeSpread !== undefined && Math.abs(m.odds.homeSpread) <= 35
+          ? m.odds.homeSpread
+          : 0;
+      const homeExp = Number(Math.max(50, (totalEst - spreadEst) / 2).toFixed(1));
+      const awayExp = Number(Math.max(50, (totalEst + spreadEst) / 2).toFixed(1));
+
+      if (!homeTeam) {
+        homeTeam = {
+          id: m.homeTeamId,
+          name: m.homeTeamName,
+          shortName: m.homeTeamName.slice(0, 14),
+          record: m.homeRecord || m.leagueLabel || 'LIVE',
+          gamesPlayed: 10,
+          avgScored: homeExp,
+          avgAllowed: awayExp,
+        };
+        if (data) data.teams.push(homeTeam);
+      }
+      if (!awayTeam) {
+        awayTeam = {
+          id: m.awayTeamId,
+          name: m.awayTeamName,
+          shortName: m.awayTeamName.slice(0, 14),
+          record: m.awayRecord || m.leagueLabel || 'LIVE',
+          gamesPlayed: 10,
+          avgScored: awayExp,
+          avgAllowed: homeExp,
+        };
+        if (data) data.teams.push(awayTeam);
+      }
+    } else {
+      const totalEst =
+        m.odds?.overUnderLine && m.odds.overUnderLine >= 1.2 && m.odds.overUnderLine <= 5.5
+          ? m.odds.overUnderLine
+          : 2.55;
+      let homeShare = 0.54;
+      if (m.odds?.homeDecimal && m.odds?.awayDecimal && m.odds.homeDecimal > 1.01 && m.odds.awayDecimal > 1.01) {
+        const pH = 1 / m.odds.homeDecimal;
+        const pA = 1 / m.odds.awayDecimal;
+        homeShare = Math.max(0.28, Math.min(0.75, pH / (pH + pA)));
+      }
+      const homeExp = Number(Math.max(0.55, totalEst * homeShare).toFixed(2));
+      const awayExp = Number(Math.max(0.45, totalEst * (1 - homeShare)).toFixed(2));
+
+      if (!homeTeam) {
+        homeTeam = {
+          id: m.homeTeamId,
+          name: m.homeTeamName,
+          shortName: m.homeTeamName.slice(0, 14),
+          record: m.homeRecord || m.leagueLabel || 'LIVE',
+          gamesPlayed: 10,
+          avgScored: homeExp,
+          avgAllowed: awayExp,
+        };
+        if (data) data.teams.push(homeTeam);
+      }
+      if (!awayTeam) {
+        awayTeam = {
+          id: m.awayTeamId,
+          name: m.awayTeamName,
+          shortName: m.awayTeamName.slice(0, 14),
+          record: m.awayRecord || m.leagueLabel || 'LIVE',
+          gamesPlayed: 10,
+          avgScored: awayExp,
+          avgAllowed: homeExp,
+        };
+        if (data) data.teams.push(awayTeam);
+      }
+    }
+  }
+
+  ensureOption(homeSel, homeTeam);
+  ensureOption(awaySel, awayTeam);
+  homeSel.value = homeTeam.id;
+  awaySel.value = awayTeam.id;
+
+  return { homeId: homeTeam.id, awayId: awayTeam.id };
+}
+
+function selectLiveMatch(
+  sport: SportKey,
+  m: LiveMatch,
+  allMatches: LiveMatch[],
+  mode: 'inspect' | 'load' = 'inspect',
+): void {
   const prefix = sport === 'football' ? 'fb' : 'bb';
   const targetLeague = m.leagueKey || getSelect(`${prefix}-league`).value;
   liveState[sport].selectedMatchId = m.id;
-  const homeSel = getSelect(`${prefix}-home-team`);
-  const awaySel = getSelect(`${prefix}-away-team`);
-  if (Array.from(homeSel.options).some((o) => o.value === m.homeTeamId)) {
-    homeSel.value = m.homeTeamId;
-  }
-  if (Array.from(awaySel.options).some((o) => o.value === m.awayTeamId)) {
-    awaySel.value = m.awayTeamId;
-  }
+  const { homeId, awayId } = ensureMatchTeamsInState(sport, m);
+
   if (sport === 'football') {
     selectedFootballMatch = m;
     if (m.odds?.homeDecimal) getInput('fb-odds-1').value = m.odds.homeDecimal.toFixed(2);
     if (m.odds?.drawDecimal) getInput('fb-odds-x').value = m.odds.drawDecimal.toFixed(2);
     if (m.odds?.awayDecimal) getInput('fb-odds-2').value = m.odds.awayDecimal.toFixed(2);
-    applyFootballTeams(m.homeTeamId, m.awayTeamId);
+    applyFootballTeams(homeId, awayId);
   } else {
+    if (m.odds?.homeDecimal) getInput('bb-odds-home').value = m.odds.homeDecimal.toFixed(2);
+    if (m.odds?.awayDecimal) getInput('bb-odds-away').value = m.odds.awayDecimal.toFixed(2);
     if (m.odds?.overUnderLine) getInput('bb-total-line').value = String(m.odds.overUnderLine);
     if (m.odds?.homeSpread !== null && m.odds?.homeSpread !== undefined) {
       getInput('bb-spread-line').value = String(m.odds.homeSpread);
     }
     syncBasketballLiveMatch(m, targetLeague);
-    applyBasketballTeams(m.homeTeamId, m.awayTeamId);
+    applyBasketballTeams(homeId, awayId);
   }
   renderMatchStrip(sport, allMatches);
   void loadEnrichedLiveGame(sport, targetLeague, m.id);
-  if (scrollToCenter) {
+  if (mode === 'inspect') {
     getEl(`${prefix}-enriched-game-card`).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else if (mode === 'load') {
+    const modelTarget = sport === 'football' ? 'fb-expected-goals' : 'bb-proj-score';
+    getEl(modelTarget).scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
 
@@ -439,7 +631,7 @@ function renderMatchStrip(sport: SportKey, matches: LiveMatch[]): void {
 
       btn.appendChild(labelSpan);
       btn.appendChild(stateSpan);
-      btn.addEventListener('click', () => selectLiveMatch(sport, m, matches, false));
+      btn.addEventListener('click', () => selectLiveMatch(sport, m, matches, 'load'));
       container.appendChild(btn);
     }
     return;
@@ -573,8 +765,8 @@ function renderMatchStrip(sport: SportKey, matches: LiveMatch[]): void {
     card.addEventListener('click', (ev) => {
       const target = ev.target as HTMLElement | null;
       if (target?.closest('a[data-action="1xbet"]')) return;
-      const isInspect = Boolean(target?.closest('button[data-action="inspect"]'));
-      selectLiveMatch(sport, m, matches, isInspect);
+      const isLoad = Boolean(target?.closest('button[data-action="load"]'));
+      selectLiveMatch(sport, m, matches, isLoad ? 'load' : 'inspect');
     });
 
     container.appendChild(card);
@@ -2416,15 +2608,9 @@ function renderBasketballQuickTeams(teams: LiveTeamStats[]): void {
     btn.textContent = `${t.shortName || t.name}${tag}`;
     btn.title = `${t.name} (${t.avgScored} PPG / ${t.avgAllowed} allowed)`;
     btn.addEventListener('click', () => {
-      liveState.basketball.selectedMatchId = null;
-      selectedBasketballMatch = null;
-      setBasketballLiveMode(false);
       if (bbQuickPickNextSide === 'home') {
         getSelect('bb-home-team').value = t.id;
-        if (getSelect('bb-away-team').value === t.id) {
-          const alt = teams.find((x) => x.id !== t.id);
-          if (alt) getSelect('bb-away-team').value = alt.id;
-        }
+        autoPairBasketballOpponent('home');
         bbQuickPickNextSide = 'away';
       } else {
         if (getSelect('bb-home-team').value === t.id) {
@@ -2432,11 +2618,10 @@ function renderBasketballQuickTeams(teams: LiveTeamStats[]): void {
           return;
         }
         getSelect('bb-away-team').value = t.id;
+        autoPairBasketballOpponent('away');
         bbQuickPickNextSide = 'home';
       }
-      applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
       renderBasketballQuickTeams(teams);
-      if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
     });
     container.appendChild(btn);
   }
@@ -2731,6 +2916,11 @@ function renderTableTennisPicks(): void {
         getEl('tt-direct-fields').classList.remove('hidden');
         getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
         updateTableTennis();
+        const calcGrid = document.getElementById('tt-calculator-grid');
+        if (calcGrid?.classList.contains('hidden')) {
+          getSelect('tt-section-select').value = 'all';
+          applyTableTennisSectionView('all');
+        }
         document.getElementById('tt-handicap-board')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     });
@@ -2837,11 +3027,62 @@ function renderTableTennisSet2Farm(): void {
         getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
         getInput('tt-total-line').value = '18.5';
         updateTableTennis();
+        const calcGrid = document.getElementById('tt-calculator-grid');
+        if (calcGrid?.classList.contains('hidden')) {
+          getSelect('tt-section-select').value = 'all';
+          applyTableTennisSectionView('all');
+        }
         document.getElementById('tt-handicap-board')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     });
 
     listEl.appendChild(card);
+  }
+}
+
+function setTtCardCollapsed(bodyId: string, btnId: string, collapsed: boolean): void {
+  const body = document.getElementById(bodyId);
+  const btn = document.getElementById(btnId);
+  if (!body || !btn) return;
+  body.classList.toggle('hidden', collapsed);
+  btn.setAttribute('aria-expanded', String(!collapsed));
+  btn.textContent = collapsed ? '▸ Show' : '▾ Hide';
+}
+
+function applyTableTennisSectionView(view: string): void {
+  const evCard = document.getElementById('tt-ev-card');
+  const farmCard = document.getElementById('tt-farmville-card');
+  const matchesCard = document.getElementById('tt-matches-card');
+  const calcGrid = document.getElementById('tt-calculator-grid');
+
+  if (view === 'ev') {
+    evCard?.classList.remove('hidden');
+    farmCard?.classList.add('hidden');
+    matchesCard?.classList.add('hidden');
+    calcGrid?.classList.add('hidden');
+    setTtCardCollapsed('tt-ev-body', 'tt-ev-toggle', false);
+  } else if (view === 'farmville') {
+    evCard?.classList.add('hidden');
+    farmCard?.classList.remove('hidden');
+    matchesCard?.classList.add('hidden');
+    calcGrid?.classList.add('hidden');
+    setTtCardCollapsed('tt-farm-body', 'tt-farm-toggle', false);
+  } else if (view === 'matches') {
+    evCard?.classList.add('hidden');
+    farmCard?.classList.add('hidden');
+    matchesCard?.classList.remove('hidden');
+    calcGrid?.classList.remove('hidden');
+    setTtCardCollapsed('tt-matches-body', 'tt-matches-toggle', false);
+  } else if (view === 'calculator') {
+    evCard?.classList.add('hidden');
+    farmCard?.classList.add('hidden');
+    matchesCard?.classList.add('hidden');
+    calcGrid?.classList.remove('hidden');
+  } else {
+    evCard?.classList.remove('hidden');
+    farmCard?.classList.remove('hidden');
+    matchesCard?.classList.remove('hidden');
+    calcGrid?.classList.remove('hidden');
   }
 }
 
@@ -3637,15 +3878,23 @@ async function loadPickIntoCalculator(pick: SportBetSuggestion): Promise<void> {
   const data = liveState[pick.sport].data;
   const match = data?.matches.find((m) => m.id === pick.matchId) ?? null;
 
-  getSelect(`${prefix}-home-team`).value = pick.homeTeamId;
-  getSelect(`${prefix}-away-team`).value = pick.awayTeamId;
+  let resolvedHomeId = pick.homeTeamId;
+  let resolvedAwayId = pick.awayTeamId;
+  if (match) {
+    const resolved = ensureMatchTeamsInState(pick.sport, match);
+    resolvedHomeId = resolved.homeId;
+    resolvedAwayId = resolved.awayId;
+  } else {
+    getSelect(`${prefix}-home-team`).value = pick.homeTeamId;
+    getSelect(`${prefix}-away-team`).value = pick.awayTeamId;
+  }
 
   if (pick.sport === 'football') {
     selectedFootballMatch = match;
     if (match?.odds?.homeDecimal) getInput('fb-odds-1').value = match.odds.homeDecimal.toFixed(2);
     if (match?.odds?.drawDecimal) getInput('fb-odds-x').value = match.odds.drawDecimal.toFixed(2);
     if (match?.odds?.awayDecimal) getInput('fb-odds-2').value = match.odds.awayDecimal.toFixed(2);
-    applyFootballTeams(pick.homeTeamId, pick.awayTeamId);
+    applyFootballTeams(resolvedHomeId, resolvedAwayId);
   } else {
     if (match?.odds?.homeDecimal) getInput('bb-odds-home').value = match.odds.homeDecimal.toFixed(2);
     if (match?.odds?.awayDecimal) getInput('bb-odds-away').value = match.odds.awayDecimal.toFixed(2);
@@ -3655,7 +3904,8 @@ async function loadPickIntoCalculator(pick: SportBetSuggestion): Promise<void> {
     if (pick.totalLine !== null && pick.totalLine !== undefined) {
       getInput('bb-total-line').value = pick.totalLine.toFixed(1);
     }
-    applyBasketballTeams(pick.homeTeamId, pick.awayTeamId);
+    if (match) syncBasketballLiveMatch(match, pick.league);
+    applyBasketballTeams(resolvedHomeId, resolvedAwayId);
   }
 
   if (data) {
@@ -4583,7 +4833,349 @@ function renderPropSuggestions(): void {
       col.appendChild(card);
     }
 
-    listEl.appendChild(col);
+  listEl.appendChild(col);
+  }
+  syncStatraPropsStudio();
+}
+
+// ============================================================================
+// Statra / Real-Style 3-Column Player Props & PRA Builder Studio
+// ============================================================================
+
+type StatraStatKey = 'pts' | 'threes' | 'ast' | 'reb' | 'pa' | 'pr' | 'ra' | 'pra';
+type StatraMarketKey = 'milestones' | StatraStatKey;
+
+const STATRA_MARKET_TITLES: Record<StatraMarketKey, string> = {
+  milestones: 'Player Props',
+  pts: 'How many player points?',
+  threes: 'How many player three pointers?',
+  ast: 'How many player assists?',
+  reb: 'How many player rebounds?',
+  pra: 'How many player points + assists + rebounds?',
+  pa: 'How many player points + assists?',
+  pr: 'How many player points + rebounds?',
+  ra: 'How many player assists + rebounds?',
+};
+
+const STATRA_STAT_LABELS: Record<StatraStatKey, string> = {
+  pts: 'Points',
+  threes: 'Three pointers',
+  ast: 'Assists',
+  reb: 'Rebounds',
+  pa: 'Pts + Ast',
+  pr: 'Pts + Reb',
+  ra: 'Ast + Reb',
+  pra: 'Pts + Reb + Ast',
+};
+
+let statraActiveTab: 'popular' | 'game' | 'players' = 'popular';
+let statraMarket: StatraMarketKey = 'pra';
+let statraMilestoneStat: StatraStatKey = 'pts';
+let statraTeamFilter: 'all' | 'away' | 'home' = 'all';
+let statraSelectedPlayerId: string | null = null;
+let statraDirection: 'Over' | 'Under' = 'Over';
+let statraSelectedLine: number | null = null;
+let statraLastSelection: {
+  player: NbaPropSuggestion;
+  statKey: StatraStatKey;
+  label: string;
+  line: number;
+  side: 'Over' | 'Under';
+  modelProb: number;
+  fairOdds: number;
+  l10Hits: number;
+  l10Total: number;
+  avg: number;
+} | null = null;
+
+function getStatraGameStatVal(g: NbaPropSuggestion['recentGames'][number], stat: StatraStatKey): number {
+  switch (stat) {
+    case 'pts':
+      return g.pts;
+    case 'threes':
+      return g.threes;
+    case 'ast':
+      return g.ast;
+    case 'reb':
+      return g.reb;
+    case 'pa':
+      return g.pa;
+    case 'pr':
+      return g.pr;
+    case 'ra':
+      return g.ra;
+    case 'pra':
+      return g.pra;
+  }
+}
+
+function getStatraPlayersPool(): {
+  awayTeamName: string;
+  homeTeamName: string;
+  players: Array<NbaPropSuggestion & { sideKey: 'away' | 'home' }>;
+} {
+  const groups = propSuggestionsByTeamCache;
+  const awayGrp = groups[0];
+  const homeGrp = groups[1];
+  const awayTeamName = awayGrp?.teamName || 'Away Team';
+  const homeTeamName = homeGrp?.teamName || 'Home Team';
+
+  const seen = new Set<string>();
+  const players: Array<NbaPropSuggestion & { sideKey: 'away' | 'home' }> = [];
+
+  for (const [idx, grp] of [awayGrp, homeGrp].entries()) {
+    if (!grp) continue;
+    const sideKey: 'away' | 'home' = idx === 0 ? 'away' : 'home';
+    for (const p of grp.players) {
+      if (seen.has(p.athleteId)) continue;
+      seen.add(p.athleteId);
+      players.push({ ...p, sideKey });
+    }
+  }
+
+  // Fallback to flat propSuggestionsCache if grouped cache is empty
+  if (players.length === 0) {
+    for (const p of propSuggestionsCache) {
+      if (seen.has(p.athleteId)) continue;
+      seen.add(p.athleteId);
+      players.push({ ...p, sideKey: 'home' });
+    }
+  }
+
+  return { awayTeamName, homeTeamName, players };
+}
+
+function buildStatraLineOptions(
+  player: NbaPropSuggestion,
+  statKey: StatraStatKey,
+  isMilestone: boolean,
+  side: 'Over' | 'Under',
+): Array<{
+  display: string;
+  line: number;
+  modelProb: number;
+  fairOdds: number;
+  l10Hits: number;
+  l10Total: number;
+  avg: number;
+}> {
+  const games = player.recentGames ?? [];
+  const vals = games.map((g) => getStatraGameStatVal(g, statKey));
+  const avg = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : player.seasonAvg;
+  const baseHalf = Math.max(0.5, Math.floor(avg) + 0.5);
+
+  let rawLines: number[];
+  if (isMilestone) {
+    if (statKey === 'threes') {
+      rawLines = [1, 2, 3, 4, 5].map((n) => n - 0.5);
+    } else if (statKey === 'ast' || statKey === 'reb') {
+      const start = Math.max(2, Math.floor(avg) - 2);
+      rawLines = [start, start + 2, start + 4, start + 6, start + 8].map((n) => n - 0.5);
+    } else if (statKey === 'pra') {
+      const base = Math.max(15, Math.round(avg / 5) * 5);
+      rawLines = [base - 5, base, base + 5, base + 10, base + 15].filter((n) => n >= 5).map((n) => n - 0.5);
+    } else {
+      const base = Math.max(10, Math.round(avg / 5) * 5);
+      rawLines = [base - 2, base, base + 5, base + 10, base + 15].filter((n) => n >= 4).map((n) => n - 0.5);
+    }
+  } else {
+    const step = statKey === 'threes' ? 1 : statKey === 'pra' || statKey === 'pts' ? 1 : 1;
+    rawLines = [baseHalf - step * 2, baseHalf - step, baseHalf, baseHalf + step, baseHalf + step * 2].filter(
+      (l) => l >= 0.5,
+    );
+  }
+
+  return rawLines.map((line) => {
+    const res = computePlayerProp({
+      seasonAvg: avg,
+      seasonMinutes: 32,
+      expectedMinutes: 32,
+      line,
+      market: statKey as NbaPropMarket,
+    });
+    const prob = side === 'Over' ? res.overProb : res.underProb;
+    const fairOdds = prob > 0.01 ? Number((1 / prob).toFixed(2)) : 99;
+    const l10Hits = vals.filter((v) => (side === 'Over' ? v > line : v < line)).length;
+    const display = isMilestone ? `${Math.ceil(line)}+` : line.toFixed(1);
+    return {
+      display,
+      line,
+      modelProb: prob,
+      fairOdds,
+      l10Hits,
+      l10Total: vals.length,
+      avg,
+    };
+  });
+}
+
+function openStatraPicker(market: StatraMarketKey): void {
+  statraMarket = market;
+  statraSelectedLine = null;
+  document.getElementById('statra-hub-view')?.classList.add('hidden');
+  document.getElementById('statra-picker-view')?.classList.remove('hidden');
+  renderStatraPicker();
+}
+
+function closeStatraPicker(): void {
+  document.getElementById('statra-picker-view')?.classList.add('hidden');
+  document.getElementById('statra-hub-view')?.classList.remove('hidden');
+}
+
+function renderStatraPicker(): void {
+  const titleEl = document.getElementById('statra-picker-title');
+  const colPlayers = document.getElementById('statra-col-players');
+  const colMid = document.getElementById('statra-col-mid');
+  const colLines = document.getElementById('statra-col-lines');
+  const previewEl = document.getElementById('statra-selection-preview');
+  const segAway = document.getElementById('statra-seg-away');
+  const segHome = document.getElementById('statra-seg-home');
+  if (!titleEl || !colPlayers || !colMid || !colLines || !previewEl) return;
+
+  titleEl.textContent = STATRA_MARKET_TITLES[statraMarket];
+  const { awayTeamName, homeTeamName, players } = getStatraPlayersPool();
+  if (segAway) segAway.textContent = awayTeamName;
+  if (segHome) segHome.textContent = homeTeamName;
+
+  const filteredPlayers = players.filter((p) => {
+    if (statraTeamFilter === 'away') return p.sideKey === 'away';
+    if (statraTeamFilter === 'home') return p.sideKey === 'home';
+    return true;
+  });
+
+  if (filteredPlayers.length === 0) {
+    colPlayers.innerHTML = '<span class="match-empty">Pick an NBA game above to load players.</span>';
+    colMid.innerHTML = '';
+    colLines.innerHTML = '';
+    previewEl.textContent = 'Select a live or upcoming NBA game above to unlock 3-column player props.';
+    statraLastSelection = null;
+    return;
+  }
+
+  if (!statraSelectedPlayerId || !filteredPlayers.some((p) => p.athleteId === statraSelectedPlayerId)) {
+    statraSelectedPlayerId = filteredPlayers[0].athleteId;
+  }
+  const activePlayer = filteredPlayers.find((p) => p.athleteId === statraSelectedPlayerId) ?? filteredPlayers[0];
+
+  // Column 1: Players
+  colPlayers.innerHTML = '';
+  for (const p of filteredPlayers) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `statra-pill${p.athleteId === activePlayer.athleteId ? ' active' : ''}`;
+    const abbr = p.teamAbbr ? ` (${p.teamAbbr})` : '';
+    btn.innerHTML = `${p.playerName}${abbr}`;
+    btn.addEventListener('click', () => {
+      statraSelectedPlayerId = p.athleteId;
+      statraSelectedLine = null;
+      renderStatraPicker();
+    });
+    colPlayers.appendChild(btn);
+  }
+
+  // Column 2: Milestone stat list OR Over/Under direction
+  const isMilestone = statraMarket === 'milestones';
+  const activeStatKey: StatraStatKey = statraMarket === 'milestones' ? statraMilestoneStat : statraMarket;
+  const activeSide: 'Over' | 'Under' = isMilestone ? 'Over' : statraDirection;
+
+  colMid.innerHTML = '';
+  if (isMilestone) {
+    const statOrder: StatraStatKey[] = ['pts', 'threes', 'ast', 'reb', 'pa', 'pr', 'ra', 'pra'];
+    for (const sk of statOrder) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `statra-pill${sk === statraMilestoneStat ? ' active' : ''}`;
+      btn.textContent = STATRA_STAT_LABELS[sk];
+      btn.addEventListener('click', () => {
+        statraMilestoneStat = sk;
+        statraSelectedLine = null;
+        renderStatraPicker();
+      });
+      colMid.appendChild(btn);
+    }
+  } else {
+    for (const dir of ['Over', 'Under'] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `statra-pill${dir === statraDirection ? ' active' : ''}`;
+      btn.textContent = dir;
+      btn.addEventListener('click', () => {
+        statraDirection = dir;
+        renderStatraPicker();
+      });
+      colMid.appendChild(btn);
+    }
+  }
+
+  // Column 3: Lines + Model % + Fair Odds + L10 Hit Rate
+  const lineOpts = buildStatraLineOptions(activePlayer, activeStatKey, isMilestone, activeSide);
+  if (statraSelectedLine === null || !lineOpts.some((o) => Math.abs(o.line - statraSelectedLine!) < 0.01)) {
+    const midIdx = isMilestone ? 1 : Math.floor(lineOpts.length / 2);
+    statraSelectedLine = lineOpts[Math.min(midIdx, lineOpts.length - 1)]?.line ?? null;
+  }
+
+  colLines.innerHTML = '';
+  for (const opt of lineOpts) {
+    const isSel = statraSelectedLine !== null && Math.abs(opt.line - statraSelectedLine) < 0.01;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `statra-pill${isSel ? ' active' : ''}`;
+    const hitText = opt.l10Total > 0 ? ` • L10 ${opt.l10Hits}/${opt.l10Total}` : '';
+    btn.innerHTML = `${opt.display}<span class="statra-pill-sub">${fmtPct(opt.modelProb)} • Fair ${opt.fairOdds.toFixed(2)}${hitText}</span>`;
+    btn.addEventListener('click', () => {
+      statraSelectedLine = opt.line;
+      renderStatraPicker();
+    });
+    colLines.appendChild(btn);
+
+    if (isSel) {
+      const label = isMilestone
+        ? `${activePlayer.playerName} ${opt.display} ${STATRA_STAT_LABELS[activeStatKey]}`
+        : `${activePlayer.playerName} ${activeSide} ${opt.display} ${STATRA_STAT_LABELS[activeStatKey]}`;
+      statraLastSelection = {
+        player: activePlayer,
+        statKey: activeStatKey,
+        label,
+        line: opt.line,
+        side: activeSide,
+        modelProb: opt.modelProb,
+        fairOdds: opt.fairOdds,
+        l10Hits: opt.l10Hits,
+        l10Total: opt.l10Total,
+        avg: opt.avg,
+      };
+      previewEl.innerHTML = `<strong>${label}</strong> • Model <strong>${fmtPct(opt.modelProb)}</strong> • Fair <strong>${opt.fairOdds.toFixed(2)}</strong> • L10 Avg <strong>${opt.avg.toFixed(1)}</strong>`;
+    }
+  }
+}
+
+function syncStatraPropsStudio(): void {
+  const badge = document.getElementById('statra-status-badge');
+  const { awayTeamName, homeTeamName, players } = getStatraPlayersPool();
+  if (badge) {
+    badge.textContent =
+      players.length > 0
+        ? `${awayTeamName} @ ${homeTeamName} • ${players.length} players ready`
+        : 'ESPN + NBA CDN Live • Pick a game above';
+  }
+
+  // Update Quick Game Lines in Hub View
+  const mlAway = document.getElementById('statra-ml-away');
+  const mlHome = document.getElementById('statra-ml-home');
+  const spAway = document.getElementById('statra-sp-away');
+  const spHome = document.getElementById('statra-sp-home');
+  const totOver = document.getElementById('statra-tot-over');
+  const totUnder = document.getElementById('statra-tot-under');
+  if (mlAway) mlAway.textContent = awayTeamName;
+  if (mlHome) mlHome.textContent = homeTeamName;
+  if (spAway) spAway.textContent = `${awayTeamName} +4.5`;
+  if (spHome) spHome.textContent = `${homeTeamName} -4.5`;
+  if (totOver) totOver.textContent = 'Over 225.5';
+  if (totUnder) totUnder.textContent = 'Under 225.5';
+
+  // If picker view is currently open, refresh it
+  if (!document.getElementById('statra-picker-view')?.classList.contains('hidden')) {
+    renderStatraPicker();
   }
 }
 
@@ -5547,20 +6139,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   getSelect('bb-home-team').addEventListener('change', () => {
-    liveState.basketball.selectedMatchId = null;
-    selectedBasketballMatch = null;
-    applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
+    autoPairBasketballOpponent('home');
     if (liveState.basketball.data) {
-      renderMatchStrip('basketball', liveState.basketball.data.matches);
       renderBasketballQuickTeams(liveState.basketball.data.teams);
     }
   });
   getSelect('bb-away-team').addEventListener('change', () => {
-    liveState.basketball.selectedMatchId = null;
-    selectedBasketballMatch = null;
-    applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
+    autoPairBasketballOpponent('away');
     if (liveState.basketball.data) {
-      renderMatchStrip('basketball', liveState.basketball.data.matches);
       renderBasketballQuickTeams(liveState.basketball.data.teams);
     }
   });
@@ -5731,6 +6317,110 @@ document.addEventListener('DOMContentLoaded', () => {
       renderTableTennisSet2Farm();
     });
   }
+  getSelect('tt-section-select').addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value;
+    applyTableTennisSectionView(val);
+  });
+  const bindTtToggle = (bodyId: string, btnId: string): void => {
+    const btn = document.getElementById(btnId);
+    btn?.addEventListener('click', () => {
+      const body = document.getElementById(bodyId);
+      if (!body) return;
+      const willCollapse = !body.classList.contains('hidden');
+      setTtCardCollapsed(bodyId, btnId, willCollapse);
+    });
+  };
+  bindTtToggle('tt-ev-body', 'tt-ev-toggle');
+  bindTtToggle('tt-farm-body', 'tt-farm-toggle');
+  bindTtToggle('tt-matches-body', 'tt-matches-toggle');
+
+  // Statra / Real-Style Player Props Studio bindings
+  document.querySelectorAll<HTMLButtonElement>('[data-statra-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      const next = (tabBtn.dataset.statraTab || 'popular') as 'popular' | 'game' | 'players';
+      statraActiveTab = next;
+      document.querySelectorAll<HTMLButtonElement>('[data-statra-tab]').forEach((b) => {
+        const active = b.dataset.statraTab === next;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      if (next === 'players') {
+        openStatraPicker(statraMarket);
+      } else {
+        closeStatraPicker();
+        document.getElementById('statra-game-lines')?.classList.toggle('hidden', false);
+        document.getElementById('statra-market-grid')?.classList.toggle('hidden', next === 'game');
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-statra-market]').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      const mk = (tile.dataset.statraMarket || 'pra') as StatraMarketKey;
+      openStatraPicker(mk);
+    });
+  });
+
+  document.getElementById('statra-picker-close')?.addEventListener('click', () => {
+    closeStatraPicker();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('#statra-team-seg .statra-seg-btn').forEach((segBtn) => {
+    segBtn.addEventListener('click', () => {
+      statraTeamFilter = (segBtn.dataset.teamFilter || 'all') as 'all' | 'away' | 'home';
+      document.querySelectorAll<HTMLButtonElement>('#statra-team-seg .statra-seg-btn').forEach((b) => {
+        b.classList.toggle('active', b === segBtn);
+      });
+      renderStatraPicker();
+    });
+  });
+
+  document.getElementById('statra-add-selection')?.addEventListener('click', () => {
+    if (!statraLastSelection) return;
+    const sel = statraLastSelection;
+    builderLegs.push({
+      id: `${Date.now()}-statra-${sel.player.athleteId}-${sel.statKey}`,
+      label: sel.label,
+      modelProb: sel.modelProb,
+      singleOdds: sel.fairOdds,
+    });
+    updateBetBuilder();
+
+    // Also sync Prop Lab & L10 Chart to this player + stat + line
+    getInput('prop-player-name').value = sel.player.playerName;
+    getSelect('prop-market').value = sel.statKey;
+    getInput('prop-season-avg').value = sel.avg.toFixed(1);
+    getInput('prop-line').value = sel.line.toFixed(1);
+    updateNbaProp();
+
+    const cta = document.getElementById('statra-add-selection');
+    if (cta) {
+      cta.textContent = `Added "${sel.label}" to Bet Builder ✓`;
+      setTimeout(() => {
+        cta.textContent = 'Add Selection';
+      }, 1500);
+    }
+  });
+
+  const bindStatraQuickGameBtn = (id: string, prob: number): void => {
+    document.getElementById(id)?.addEventListener('click', (ev) => {
+      const label = (ev.currentTarget as HTMLElement).textContent?.trim();
+      if (!label) return;
+      builderLegs.push({
+        id: `${Date.now()}-statra-game-${id}`,
+        label,
+        modelProb: prob,
+        singleOdds: Number((1 / prob).toFixed(2)),
+      });
+      updateBetBuilder();
+    });
+  };
+  bindStatraQuickGameBtn('statra-ml-away', 0.48);
+  bindStatraQuickGameBtn('statra-ml-home', 0.55);
+  bindStatraQuickGameBtn('statra-sp-away', 0.52);
+  bindStatraQuickGameBtn('statra-sp-home', 0.52);
+  bindStatraQuickGameBtn('statra-tot-over', 0.52);
+  bindStatraQuickGameBtn('statra-tot-under', 0.52);
   getEl('tt-mode-pre').addEventListener('click', () => {
     setTableTennisLiveMode(false);
     updateTableTennis();

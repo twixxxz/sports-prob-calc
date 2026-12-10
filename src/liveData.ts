@@ -2067,12 +2067,26 @@ export function parseEspnSummaryToEnrichedGame(
       });
     }
   } else if (Array.isArray(payload.plays) && payload.plays.length > 0) {
-    const scoringPlays = payload.plays.filter((p) => p.scoringPlay && p.text);
-    const sourcePlays = scoringPlays.length >= 3 ? scoringPlays : payload.plays.filter((p) => p.text);
-    const recent = sourcePlays.slice(-10).reverse();
+    const keyPlayRegex = /rebound|free throw|makes|misses|jumper|layup|dunk|three point|3-pt|hook|tip shot|steal|block/i;
+    const keyPlays = payload.plays.filter((p) => p.text && (p.scoringPlay || keyPlayRegex.test(p.text)));
+    const sourcePlays = keyPlays.length >= 3 ? keyPlays : payload.plays.filter((p) => p.text);
+    const recent = sourcePlays.slice(-14).reverse();
     for (const p of recent) {
-      const text = (p.text ?? '').trim();
-      if (!text) continue;
+      const rawText = (p.text ?? '').trim();
+      if (!rawText) continue;
+      let tag = '';
+      if (/free throw/i.test(rawText)) {
+        tag = /makes/i.test(rawText) ? '[FT MADE] ' : '[FT] ';
+      } else if (/rebound/i.test(rawText)) {
+        tag = /offensive rebound/i.test(rawText) ? '[OREB] ' : '[REB] ';
+      } else if (/three point|3-pt|3pt/i.test(rawText)) {
+        tag = /makes/i.test(rawText) ? '[3PT MADE] ' : '[3PT MISS] ';
+      } else if (p.scoringPlay || /makes/i.test(rawText)) {
+        tag = '[SHOT MADE] ';
+      } else if (/misses/i.test(rawText)) {
+        tag = '[SHOT MISS] ';
+      }
+      const text = `${tag}${rawText}`;
       const pNum = p.period?.number;
       const periodPrefix = pNum
         ? isNcaaMen

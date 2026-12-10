@@ -975,5 +975,39 @@ test('buildTableTennisSet2FarmPicks generates Safe Farm (70%+) and Value Farm pi
   assert.ok(value.fairOdds >= 1.5 && value.fairOdds <= 2.2, `Expected Value Farm odds ~1.5-2.2, got ${value.fairOdds}`);
 });
 
+test('parseEspnSummaryToEnrichedGame includes player shots, rebounds, and free throws in Basketball recentEvents', () => {
+  const enriched = parseEspnSummaryToEnrichedGame(
+    {
+      header: {
+        competitions: [
+          {
+            status: { type: { state: 'in', shortDetail: 'Q4 2:10' } },
+            competitors: [
+              { id: '13', homeAway: 'home', score: '104', team: { id: '13', displayName: 'Los Angeles Lakers' } },
+              { id: '2', homeAway: 'away', score: '101', team: { id: '2', displayName: 'Boston Celtics' } },
+            ],
+          },
+        ],
+      },
+      plays: [
+        { clock: { displayValue: '2:45' }, period: { number: 4 }, team: { id: '2' }, text: 'Jayson Tatum misses 3-pt jumper', scoringPlay: false },
+        { clock: { displayValue: '2:42' }, period: { number: 4 }, team: { id: '13' }, text: 'Anthony Davis defensive rebound', scoringPlay: false },
+        { clock: { displayValue: '2:28' }, period: { number: 4 }, team: { id: '13' }, text: 'LeBron James makes driving layup', scoringPlay: true },
+        { clock: { displayValue: '2:10' }, period: { number: 4 }, team: { id: '13' }, text: 'Austin Reaves makes free throw 1 of 2', scoringPlay: true },
+      ],
+    },
+    'basketball',
+    'nba',
+    '401999111',
+  );
+
+  const texts = (enriched.recentEvents ?? []).map((e) => e.text);
+  assert.ok(texts.some((t) => t.includes('[FT MADE]') && t.includes('Austin Reaves')));
+  assert.ok(texts.some((t) => t.includes('[SHOT MADE]') && t.includes('LeBron James')));
+  assert.ok(texts.some((t) => t.includes('[REB]') && t.includes('Anthony Davis')));
+  assert.ok(texts.some((t) => t.includes('[3PT MISS]') && t.includes('Jayson Tatum')));
+});
+
+
 
 

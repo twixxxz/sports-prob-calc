@@ -778,6 +778,106 @@
             <div id="nba-player-search-results" class="nba-search-dropdown hidden" role="listbox" aria-label="NBA player search results"></div>
           </div>
 
+          <!-- STATRA / REAL-STYLE PLAYER PROPS & PRA BUILDER STUDIO -->
+          <div id="statra-props-studio" class="statra-studio">
+            <div class="statra-topbar">
+              <div class="statra-tabs" role="tablist" aria-label="Statra prop categories">
+                <button type="button" class="statra-tab active" data-statra-tab="popular" aria-selected="true">POPULAR</button>
+                <button type="button" class="statra-tab" data-statra-tab="game" aria-selected="false">GAME</button>
+                <button type="button" class="statra-tab" data-statra-tab="players" aria-selected="false">PLAYERS</button>
+              </div>
+              <span id="statra-status-badge" class="statra-badge">ESPN + NBA CDN Live • Statra Prop View</span>
+            </div>
+
+            <!-- VIEW 1: MARKET HUB -->
+            <div id="statra-hub-view" class="statra-hub">
+              <div id="statra-game-lines" class="statra-game-lines">
+                <div class="statra-line-group">
+                  <div class="statra-line-title">Money Line</div>
+                  <div class="statra-two-col">
+                    <button type="button" id="statra-ml-away" class="statra-btn">Away Team</button>
+                    <button type="button" id="statra-ml-home" class="statra-btn">Home Team</button>
+                  </div>
+                </div>
+                <div class="statra-line-group">
+                  <div class="statra-line-title">Spread</div>
+                  <div class="statra-two-col">
+                    <button type="button" id="statra-sp-away" class="statra-btn">Away +4.5</button>
+                    <button type="button" id="statra-sp-home" class="statra-btn">Home -4.5</button>
+                  </div>
+                </div>
+                <div class="statra-line-group">
+                  <div class="statra-line-title">Points</div>
+                  <div class="statra-two-col">
+                    <button type="button" id="statra-tot-over" class="statra-btn">Over 225.5</button>
+                    <button type="button" id="statra-tot-under" class="statra-btn">Under 225.5</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="statra-market-grid" class="statra-market-grid">
+                <button type="button" class="statra-tile" data-statra-market="milestones">
+                  <span>Player Props (18+, 20+, 25+...)</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="pts">
+                  <span>Player Points</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="threes">
+                  <span>Player Threes</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="ast">
+                  <span>Player Assists</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="reb">
+                  <span>Player Rebounds</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile is-featured" data-statra-market="pra">
+                  <span>How many player points + assists + rebounds? (PRA)</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="pa">
+                  <span>How many player points + assists? (P+A)</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="pr">
+                  <span>How many player points + rebounds? (P+R)</span>
+                  <span class="statra-plus">+</span>
+                </button>
+                <button type="button" class="statra-tile" data-statra-market="ra">
+                  <span>How many player assists + rebounds? (A+R)</span>
+                  <span class="statra-plus">+</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- VIEW 2: 3-COLUMN INTERACTIVE PICKER -->
+            <div id="statra-picker-view" class="statra-picker hidden">
+              <div class="statra-picker-head">
+                <strong id="statra-picker-title">How many player points + assists + rebounds?</strong>
+                <button type="button" id="statra-picker-close" class="statra-close-btn" aria-label="Back to prop markets">&times;</button>
+              </div>
+              <div id="statra-team-seg" class="statra-seg" role="group" aria-label="Filter players by team">
+                <button type="button" class="statra-seg-btn active" data-team-filter="all">All Players</button>
+                <button type="button" class="statra-seg-btn" data-team-filter="away" id="statra-seg-away">Away</button>
+                <button type="button" class="statra-seg-btn" data-team-filter="home" id="statra-seg-home">Home</button>
+              </div>
+              <div class="statra-3col">
+                <div class="statra-col" id="statra-col-players" aria-label="Players list"></div>
+                <div class="statra-col" id="statra-col-mid" aria-label="Stat or direction"></div>
+                <div class="statra-col" id="statra-col-lines" aria-label="Lines and model odds"></div>
+              </div>
+              <div class="statra-picker-foot">
+                <div id="statra-selection-preview" class="statra-preview">Select a player, direction, and line above.</div>
+                <button type="button" id="statra-add-selection" class="statra-cta-btn">Add Selection</button>
+              </div>
+            </div>
+          </div>
+
           <!-- PROP LAB PLAYER HEADER -->
           <div id="prop-lab" class="prop-lab-card">
             <div class="prop-lab-markets-bar">
@@ -1107,8 +1207,25 @@
 
       <!-- TABLE TENNIS PANEL (1XBET API + EXACT 11-PT WIN-BY-2 DP) -->
       <section id="panel-table-tennis" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-table-tennis">
+        <!-- TABLE TENNIS SECTION VIEW DROPDOWN BAR -->
+        <div class="card" style="padding: 0.7rem 1rem; margin-bottom: 0.85rem;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.65rem;">
+            <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+              <strong style="font-size:0.9rem;">Table Tennis View:</strong>
+              <select id="tt-section-select" aria-label="Select Table Tennis UI section" style="min-width: 240px;">
+                <option value="all">All Sections (Collapsible)</option>
+                <option value="ev">Top Live &amp; Upcoming +EV Picks</option>
+                <option value="farmville">2nd Set Farmville Strats</option>
+                <option value="matches">1xBet Matches &amp; Model Calculator</option>
+                <option value="calculator">Model Calculator &amp; Parlay Slip</option>
+              </select>
+            </div>
+            <span class="subtitle" style="margin:0;">Switch sections or use Hide/Show toggles to keep the page clean</span>
+          </div>
+        </div>
+
         <!-- TOP LIVE & UPCOMING TABLE TENNIS +EV PICKS -->
-        <div class="card picks-board-card">
+        <div class="card picks-board-card" id="tt-ev-card">
           <div class="card-header">
             <div>
               <h2>Top Live &amp; Upcoming Table Tennis +EV Picks</h2>
@@ -1123,10 +1240,13 @@
               </div>
               <span id="tt-picks-status" class="badge">Scanning Table Tennis EV...</span>
               <button id="tt-picks-refresh" class="btn ghost small" type="button">Refresh EV</button>
+              <button id="tt-ev-toggle" class="btn ghost small" type="button" aria-expanded="true">▾ Hide</button>
             </div>
           </div>
-          <div id="tt-picks-list" class="picks-grid">
-            <span class="match-empty">Scanning live &amp; upcoming Table Tennis matches for +EV edges...</span>
+          <div id="tt-ev-body">
+            <div id="tt-picks-list" class="picks-grid">
+              <span class="match-empty">Scanning live &amp; upcoming Table Tennis matches for +EV edges...</span>
+            </div>
           </div>
         </div>
 
@@ -1146,14 +1266,17 @@
               </div>
               <span id="tt-farm-status" class="badge">Scanning Set 2 Farm spots...</span>
               <button id="tt-farm-refresh" class="btn ghost small" type="button">Refresh Farm</button>
+              <button id="tt-farm-toggle" class="btn ghost small" type="button" aria-expanded="false">▸ Show</button>
             </div>
           </div>
-          <div id="tt-farm-list" class="picks-grid">
-            <span class="match-empty">Scanning live Set 1 &amp; upcoming matches for 2nd Set Farmville spots...</span>
+          <div id="tt-farm-body" class="hidden">
+            <div id="tt-farm-list" class="picks-grid">
+              <span class="match-empty">Scanning live Set 1 &amp; upcoming matches for 2nd Set Farmville spots...</span>
+            </div>
           </div>
         </div>
 
-        <div class="card live-selector-card">
+        <div class="card live-selector-card" id="tt-matches-card">
           <div class="card-header">
             <div>
               <h2>1xBet Live &amp; Upcoming Table Tennis</h2>
@@ -1162,19 +1285,22 @@
             <div class="live-toolbar">
               <span id="tt-live-status" class="badge">Loading 1xBet feed...</span>
               <button id="tt-refresh-live" class="btn ghost small" type="button">Refresh 1xBet</button>
+              <button id="tt-matches-toggle" class="btn ghost small" type="button" aria-expanded="true">▾ Hide</button>
             </div>
           </div>
-          <div class="live-matches-wrap" style="margin-top: 0;">
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
-              <span class="section-label inline-label" style="margin:0;">1xBet Matches (click to load live score &amp; odds):</span>
-              <button id="tt-swap-players" class="btn ghost small" type="button">Swap P1 / P2</button>
+          <div id="tt-matches-body">
+            <div class="live-matches-wrap" style="margin-top: 0;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
+                <span class="section-label inline-label" style="margin:0;">1xBet Matches (click to load live score &amp; odds):</span>
+                <button id="tt-swap-players" class="btn ghost small" type="button">Swap P1 / P2</button>
+              </div>
+              <div id="tt-live-matches" class="match-strip"></div>
             </div>
-            <div id="tt-live-matches" class="match-strip"></div>
+            <p id="tt-live-notice" class="subtitle hidden" style="margin-top: 0.55rem;"></p>
           </div>
-          <p id="tt-live-notice" class="subtitle hidden" style="margin-top: 0.55rem;"></p>
         </div>
 
-        <div class="layout-grid">
+        <div class="layout-grid" id="tt-calculator-grid">
           <div class="card">
             <div class="card-header">
               <h2>Match Inputs (Table Tennis)</h2>
