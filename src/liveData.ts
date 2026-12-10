@@ -2649,7 +2649,9 @@ export interface TableTennisOdds {
 
 export interface TableTennisMatch {
   id: string;
+  leagueId?: string;
   league: string;
+  directUrl?: string;
   state: 'live' | 'pre';
   statusText: string;
   startTimePht: string | null;
@@ -2676,6 +2678,7 @@ export interface TableTennisLiveResponse {
 
 interface OneXBetEventRaw {
   I?: number;
+  LI?: number;
   L?: string;
   LE?: string;
   O1?: string;
@@ -2699,6 +2702,15 @@ interface OneXBetEventRaw {
 interface OneXBetFeedPayload {
   Success?: boolean;
   Value?: OneXBetEventRaw[];
+}
+
+function slugify1xBet(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 export function parse1xBetTableTennisFeed(
@@ -2758,9 +2770,20 @@ export function parse1xBetTableTennisFeed(
     const totOver = findOdd(9);
     const totUnder = findOdd(10);
 
+    const leagueId = ev.LI !== undefined ? String(ev.LI) : undefined;
+    const feedSegment = state === 'live' ? 'live' : 'line';
+    const leagueSlug = slugify1xBet(league);
+    const matchSlug = slugify1xBet(`${p1} ${p2}`);
+    const directUrl =
+      leagueId && leagueSlug && matchSlug
+        ? `https://1xbet-ph-mobi.com/en/${feedSegment}/table-tennis/${leagueId}-${leagueSlug}/${id}-${matchSlug}`
+        : `https://1xbet-ph-mobi.com/en/${feedSegment}/table-tennis`;
+
     out.push({
       id,
+      leagueId,
       league,
+      directUrl,
       state,
       statusText,
       startTimePht,

@@ -790,13 +790,14 @@ function buildLiveMediaPanelHtml(params: {
   momentumPct?: number;
   espnGameId?: string;
   espnSportSlug?: string;
+  oneXBetDirectUrl?: string;
   latestPlay?: string;
 }): string {
   const ytQuery = encodeURIComponent(`${params.homeName} vs ${params.awayName} live`);
   const ytLiveUrl = `https://www.youtube.com/results?search_query=${ytQuery}&sp=EgJAAQ%253D%253D`;
   const oneXBetPath =
     params.kind === 'table-tennis' ? 'table-tennis' : params.kind === 'basketball' ? 'basketball' : 'football';
-  const oneXBetUrl = `https://1xbet-ph-mobi.com/en/live/${oneXBetPath}`;
+  const oneXBetUrl = params.oneXBetDirectUrl || `https://1xbet-ph-mobi.com/en/live/${oneXBetPath}`;
   const espnUrl =
     params.espnGameId && params.espnSportSlug
       ? `https://www.espn.com/${params.espnSportSlug}/game/_/gameId/${encodeURIComponent(params.espnGameId)}`
@@ -876,6 +877,7 @@ function bindLiveMediaPanelEvents(
   rerender: () => void,
   matchTitle = 'Live Stream',
   popoutUrl?: string,
+  oneXBetDirectUrl?: string,
 ): void {
   document.getElementById(`${prefix}-toggle-video`)?.addEventListener('click', () => {
     liveVideoOpen[kind] = !liveVideoOpen[kind];
@@ -907,7 +909,7 @@ function bindLiveMediaPanelEvents(
   });
   document.getElementById(`${prefix}-popout-1xbet`)?.addEventListener('click', () => {
     const path = kind === 'table-tennis' ? 'table-tennis' : kind === 'basketball' ? 'basketball' : 'football';
-    openPopoutStreamWindow(`https://1xbet-ph-mobi.com/en/live/${path}`);
+    openPopoutStreamWindow(oneXBetDirectUrl || `https://1xbet-ph-mobi.com/en/live/${path}`);
   });
   document.getElementById(`${prefix}-popout-yt`)?.addEventListener('click', () => {
     openPopoutStreamWindow(
@@ -2828,6 +2830,7 @@ function updateTableTennis(): void {
 
   const ttMediaHost = document.getElementById('tt-media-host');
   if (ttMediaHost) {
+    const ttDirectUrl = selectedTtMatch?.directUrl;
     ttMediaHost.innerHTML = buildLiveMediaPanelHtml({
       kind: 'table-tennis',
       prefix: 'tt-med',
@@ -2837,11 +2840,19 @@ function updateTableTennis(): void {
       awayScore: model.isLive ? `${s2} (${p2Pts})` : '0',
       statusLabel: model.isLive ? `LIVE • Sets ${s1}–${s2} • Cur ${p1Pts}–${p2Pts}` : `Best of ${bestOf} • Pre-Game`,
       attackSide: model.isLive ? (p1Pts >= p2Pts ? 'home' : 'away') : 'center',
+      oneXBetDirectUrl: ttDirectUrl,
       latestPlay: singleSet
         ? `Viewing Set ${singleSet.setNumber} (${singleSet.mode === 'live' ? 'Live' : 'Advance'})`
         : `Projected ${model.expectedTotalPoints.toFixed(1)} total pts`,
     });
-    bindLiveMediaPanelEvents('table-tennis', 'tt-med', () => updateTableTennis(), `${p1Name} vs ${p2Name}`);
+    bindLiveMediaPanelEvents(
+      'table-tennis',
+      'tt-med',
+      () => updateTableTennis(),
+      `${p1Name} vs ${p2Name}`,
+      undefined,
+      ttDirectUrl,
+    );
   }
 
   renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
