@@ -4318,8 +4318,39 @@ function updateActive(): void {
   }
 }
 
+const ACTIVE_TAB_STORAGE_KEY = 'sports_prob_calc_active_tab_v1';
+const UI_PREFS_STORAGE_KEY = 'sports_prob_calc_ui_prefs_v1';
+
+function saveUiPref(key: string, value: string): void {
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    const prefs = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    prefs[key] = value;
+    window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadUiPrefs(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function switchTab(tab: ActiveTab): void {
   activeTab = tab;
+  try {
+    window.localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    if (window.location.hash !== `#${tab}`) {
+      window.history.replaceState(null, '', `#${tab}`);
+    }
+  } catch {
+    // Ignore storage/history errors
+  }
   const tabs: Array<{ key: ActiveTab; btnId: string; panelId: string }> = [
     { key: 'football', btnId: 'tab-football', panelId: 'panel-football' },
     { key: 'basketball', btnId: 'tab-basketball', panelId: 'panel-basketball' },
@@ -7483,7 +7514,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
   initFloatingDockControls();
   void loadProvidersStatus();
-  void loadLiveLeague('football');
-  void loadSportPicks('football');
+
+  // Persist league & section dropdown selections across page reloads
+  const persistSelectIds = [
+    'fb-league',
+    'bb-league',
+    'fb-section-select',
+    'bb-section-select',
+    'nba-section-select',
+    'tt-section-select',
+  ];
+  const savedPrefs = loadUiPrefs();
+  for (const id of persistSelectIds) {
+    const sel = document.getElementById(id) as HTMLSelectElement | null;
+    if (!sel) continue;
+    const savedVal = savedPrefs[id];
+    if (savedVal && Array.from(sel.options).some((o) => o.value === savedVal)) {
+      sel.value = savedVal;
+      if (id.endsWith('-section-select')) {
+        sel.dispatchEvent(new Event('change'));
+      }
+    }
+    sel.addEventListener('change', () => saveUiPref(id, sel.value));
+  }
+
+  // Restore last active tab (URL hash takes priority, then localStorage, default 'football')
+  const validTabs: ActiveTab[] = ['football', 'basketball', 'nba-props', 'table-tennis'];
+  const hashTab = window.location.hash.replace(/^#/, '') as ActiveTab;
+  let savedTab: ActiveTab = 'football';
+  try {
+    const lsTab = window.localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) as ActiveTab | null;
+    if (lsTab && validTabs.includes(lsTab)) savedTab = lsTab;
+  } catch {
+    // Ignore storage errors
+  }
+  const initialTab: ActiveTab = validTabs.includes(hashTab) ? hashTab : savedTab;
+  switchTab(initialTab);
 });
 }
