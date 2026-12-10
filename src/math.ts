@@ -804,6 +804,208 @@ export function computeBasketballModel(params: {
   };
 }
 
+export interface BasketballHandicapRow {
+  homeLine: number;
+  homeCoverProb: number;
+  awayCoverProb: number;
+  homeFairOdds: number | null;
+  awayFairOdds: number | null;
+}
+
+export interface BasketballTotalRow {
+  line: number;
+  overProb: number;
+  underProb: number;
+  overFairOdds: number | null;
+  underFairOdds: number | null;
+}
+
+export interface LiveBasketballModelResult extends BasketballModelResult {
+  isLive: boolean;
+  remainingMinutes: number;
+  totalMinutes: number;
+  remainingHomePoints: number;
+  remainingAwayPoints: number;
+  liveMarginStd: number;
+  liveTotalStd: number;
+  handicapLadder: BasketballHandicapRow[];
+  totalLadder: BasketballTotalRow[];
+}
+
+/**
+ * Parse ESPN-style basketball live clock/status (e.g. "8:25 - 4th", "Halftime", "Q3 4:12", "OT 2:10")
+ * into remaining regulation minutes and total game length.
+ */
+export function parseBasketballRemainingMinutes(
+  statusText: string | undefined,
+  state: 'pre' | 'in' | 'post',
+  league = 'nba',
+): { remainingMinutes: number; totalMinutes: number } {
+  const isNcaaMen = league === 'mens-college-basketball';
+  const is48Min = league === 'nba' || league === 'nba-development' || league === 'pba';
+  const totalMinutes = is48Min ? 48 : 40;
+  const periodLen = isNcaaMen ? 20 : is48Min ? 12 : 10;
+  const totalPeriods = isNcaaMen ? 2 : 4;
+
+  if (state === 'pre') return { remainingMinutes: totalMinutes, totalMinutes };
+  if (state === 'post') return { remainingMinutes: 0, totalMinutes };
+  if (!statusText) return { remainingMinutes: totalMinutes / 2, totalMinutes };
+
+  const upper = statusText.toUpperCase();
+  if (upper.includes('FINAL')) return { remainingMinutes: 0, totalMinutes };
+  if (upper.includes('HALF') || upper === 'HT') {
+    return { remainingMinutes: totalMinutes / 2, totalMinutes };
+  }
+
+  // Parse clock like "8:25" or "42.3"
+  let clockMinutes: number | null = null;
+  const mmss = statusText.match(/(\d{1,2}):(\d{2})/);
+  if (mmss) {
+    clockMinutes = Number(mmss[1]) + Number(mmss[2]) / 60;
+  } else {
+    const secs = statusText.match(/\b(\d{1,2}(?:\.\d+)?)\s*(?:s|sec)?\b/i);
+    if (secs && !upper.includes('1ST') && !upper.includes('2ND') && !upper.includes('3RD') && !upper.includes('4TH')) {
+      const val = Number(secs[1]);
+      if (Number.isFinite(val) && val <= 60) clockMinutes = val / 60;
+    }
+  }
+
+  if (upper.includes('OT')) {
+    const rem = clockMinutes !== null ? Math.min(5, Math.max(0.1, clockMinutes)) : 2.5;
+    return { remainingMinutes: Number(rem.toFixed(2)), totalMinutes };
+  }
+
+  // Detect period number (1st/2nd/3rd/4th or Q1/Q2/Q3/Q4)
+  let period: number | null = null;
+  const qMatch = upper.match(/\bQ([1-4])\b/) ?? upper.match(/\b([1-4])(?:ST|ND|RD|TH)\b/);
+  if (qMatch) {
+    period = Number(qMatch[1]);
+  }
+
+  if (period !== null) {
+    const clampedPeriod = Math.min(totalPeriods, Math.max(1, period));
+    if (upper.includes('END OF')) {
+      const rem = (totalPeriods - clampedPeriod) * periodLen;
+      return { remainingMinutes: Number(Math.max(0, rem).toFixed(2)), totalMinutes };
+    }
+    const inPeriod = clockMinutes !== null ? Math.min(periodLen, Math.max(0, clockMinutes)) : periodLen / 2;
+    const rem = (totalPeriods - clampedPeriod) * periodLen + inPeriod;
+    return { remainingMinutes: Number(Math.max(0, Math.min(totalMinutes, rem)).toFixed(2)), totalMinutes };
+  }
+
+  return { remainingMinutes: totalMinutes / 2, totalMinutes };
+}
+
+function roundToHalf(n: number): number {
+  return Math.floor(n) + 0.5;
+}
+
+/**
+ * Compute live in-play Basketball moneyline, points handicap (spread), total points,
+ * and clickable live handicap & totals ladders conditioned on current score and remaining minutes.
+ */
+export function computeLiveBasketballModel(params: {
+  homeScored: number;
+  homeAllowed: number;
+  awayScored: number;
+  awayAllowed: number;
+  homeCourtAdvantage: number;
+  marginStdDev: number;
+  totalStdDev: number;
+  homeSpreadLine: number;
+  totalPointsLine: number;
+  currentHomeScore: number;
+  currentAwayScore: number;
+  remainingMinutes: number;
+  totalMinutes?: number;
+  isLive?: boolean;
+}): LiveBasketballModelResult {
+  const totalMinutes = Math.max(10, params.totalMinutes ?? 48);
+  const remMin = Math.max(0, Math.min(totalMinutes, params.remainingMinutes));
+  const f = remMin / totalMinutes;
+
+  const preHome = (params.homeScored + params.awayAllowed) / 2 + params.homeCourtAdvantage / 2;
+  const preAway = (params.awayScored + params.homeAllowed) / 2 - params.homeCourtAdvantage / 2;
+
+  const remainingHomePoints = preHome * f;
+  const remainingAwayPoints = preAway * f;
+
+  const isLive = params.isLive ?? remMin < totalMinutes;
+  const expectedHomePoints = isLive ? params.currentHomeScore + remainingHomePoints : preHome;
+  const expectedAwayPoints = isLive ? params.currentAwayScore + remainingAwayPoints : preAway;
+  const expectedMargin = expectedHomePoints - expectedAwayPoints;
+  const expectedTotal = expectedHomePoints + expectedAwayPoints;
+
+  const baseMarginStd = Math.max(1, params.marginStdDev);
+  const baseTotalStd = Math.max(1, params.totalStdDev);
+  const liveMarginStd = isLive ? (f <= 0 ? 0.5 : Math.max(1.25, baseMarginStd * Math.sqrt(f))) : baseMarginStd;
+  const liveTotalStd = isLive ? (f <= 0 ? 0.5 : Math.max(1.75, baseTotalStd * Math.sqrt(f))) : baseTotalStd;
+
+  const homeWin = 1 - normalCdf((0 - expectedMargin) / liveMarginStd);
+  const awayWin = 1 - homeWin;
+
+  const coverThreshold = -params.homeSpreadLine;
+  const homeSpreadCover = 1 - normalCdf((coverThreshold - expectedMargin) / liveMarginStd);
+  const awaySpreadCover = 1 - homeSpreadCover;
+
+  const overTotal = 1 - normalCdf((params.totalPointsLine - expectedTotal) / liveTotalStd);
+  const underTotal = 1 - overTotal;
+
+  // Build 7-line Live Points Handicap Ladder centered around -expectedMargin
+  const centerLine = roundToHalf(-expectedMargin);
+  const offsets = [-9, -6, -3, 0, 3, 6, 9];
+  const handicapLadder: BasketballHandicapRow[] = offsets.map((delta) => {
+    const homeLine = Number((centerLine + delta).toFixed(1));
+    const pHome = 1 - normalCdf((-homeLine - expectedMargin) / liveMarginStd);
+    const pAway = 1 - pHome;
+    return {
+      homeLine,
+      homeCoverProb: pHome,
+      awayCoverProb: pAway,
+      homeFairOdds: pHome > 0.005 ? 1 / pHome : null,
+      awayFairOdds: pAway > 0.005 ? 1 / pAway : null,
+    };
+  });
+
+  // Build 5-line Live Totals Ladder centered around expectedTotal
+  const centerTotal = Math.max(40.5, roundToHalf(expectedTotal));
+  const totalOffsets = [-6, -3, 0, 3, 6];
+  const totalLadder: BasketballTotalRow[] = totalOffsets.map((delta) => {
+    const line = Number((centerTotal + delta).toFixed(1));
+    const pOver = 1 - normalCdf((line - expectedTotal) / liveTotalStd);
+    const pUnder = 1 - pOver;
+    return {
+      line,
+      overProb: pOver,
+      underProb: pUnder,
+      overFairOdds: pOver > 0.005 ? 1 / pOver : null,
+      underFairOdds: pUnder > 0.005 ? 1 / pUnder : null,
+    };
+  });
+
+  return {
+    isLive,
+    remainingMinutes: remMin,
+    totalMinutes,
+    remainingHomePoints,
+    remainingAwayPoints,
+    liveMarginStd,
+    liveTotalStd,
+    expectedHomePoints,
+    expectedAwayPoints,
+    expectedMargin,
+    expectedTotal,
+    homeWin,
+    awayWin,
+    homeSpreadCover,
+    awaySpreadCover,
+    overTotal,
+    underTotal,
+    handicapLadder,
+    totalLadder,
+  };
+}
+
 /**
  * Evaluate a set of mutually exclusive market outcomes against bookmaker decimal odds.
  */

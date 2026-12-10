@@ -453,6 +453,25 @@
           <div class="card">
             <div class="card-header">
               <h2>Match Inputs (Basketball)</h2>
+              <div class="mode-toggle" role="group" aria-label="Basketball live mode">
+                <button id="bb-mode-pre" class="chip active" type="button" aria-pressed="true">Pre-Game</button>
+                <button id="bb-mode-live" class="chip" type="button" aria-pressed="false">Live In-Play</button>
+              </div>
+            </div>
+
+            <div id="bb-live-inputs" class="form-grid three-col hidden" style="margin-bottom: 0.75rem; padding: 0.65rem; background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 8px;">
+              <label class="field">
+                <span>Live Home Score</span>
+                <input id="bb-live-home-score" type="number" min="0" max="220" step="1" value="0" />
+              </label>
+              <label class="field">
+                <span>Live Away Score</span>
+                <input id="bb-live-away-score" type="number" min="0" max="220" step="1" value="0" />
+              </label>
+              <label class="field">
+                <span>Mins Remaining</span>
+                <input id="bb-live-rem-min" type="number" min="0" max="48" step="0.5" value="24" />
+              </label>
             </div>
 
             <div class="form-grid">
@@ -551,6 +570,24 @@
                   <strong id="bb-proj-total" class="kpi-value">—</strong>
                 </div>
               </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Live Points Handicap &amp; Totals Board (Click Line to Apply)</h2>
+                <div class="live-toolbar">
+                  <button id="bb-auto-refresh" class="chip" type="button" aria-pressed="false">Auto-Refresh 30s: OFF</button>
+                  <span id="bb-live-std-badge" class="badge">Pre-Game</span>
+                </div>
+              </div>
+              <div id="bb-live-match-banner" class="live-match-banner hidden">
+                <div class="live-match-teams">
+                  <strong id="bb-banner-teams">—</strong>
+                  <span id="bb-banner-score" class="live-score-pill hidden">0 – 0</span>
+                </div>
+                <span id="bb-banner-clock" class="match-state">—</span>
+              </div>
+              <div id="bb-handicap-board" class="market-board"></div>
             </div>
 
             <div class="card">

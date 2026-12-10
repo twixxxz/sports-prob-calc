@@ -5,6 +5,7 @@ import {
   computeBasketballModel,
   computeFootballHalves,
   computeFootballPoisson,
+  computeLiveBasketballModel,
   computeLiveFootballPoisson,
   computePlayerProp,
   estimateFootballLambdas,
@@ -16,6 +17,7 @@ import {
   kellyStakeFraction,
   normalCdf,
   noVigProbabilities,
+  parseBasketballRemainingMinutes,
 } from './math.js';
 
 test('impliedProbability and noVigProbabilities strip bookmaker margin accurately', () => {
@@ -191,4 +193,49 @@ test('computeLiveFootballPoisson conditions probabilities on live score and minu
   assert.ok(live.over25 > 0.3 && live.over25 < 0.7);
   assert.equal(live.topScorelines[0].homeGoals, 2);
   assert.equal(live.topScorelines[0].awayGoals, 0);
+});
+
+test('parseBasketballRemainingMinutes parses NBA/40-min clocks and quarters accurately', () => {
+  assert.deepEqual(parseBasketballRemainingMinutes('8:30 - 4th', 'in', 'nba'), {
+    remainingMinutes: 8.5,
+    totalMinutes: 48,
+  });
+  assert.deepEqual(parseBasketballRemainingMinutes('Halftime', 'in', 'nba'), {
+    remainingMinutes: 24,
+    totalMinutes: 48,
+  });
+  assert.deepEqual(parseBasketballRemainingMinutes('Q3 5:00', 'in', 'kbl'), {
+    remainingMinutes: 15,
+    totalMinutes: 40,
+  });
+  assert.deepEqual(parseBasketballRemainingMinutes('2:00 - OT', 'in', 'nba'), {
+    remainingMinutes: 2,
+    totalMinutes: 48,
+  });
+});
+
+test('computeLiveBasketballModel conditions handicap and totals on live score and remaining time', () => {
+  // Home up 96-84 (+12) with 6 minutes left in a 48-min NBA game
+  const live = computeLiveBasketballModel({
+    homeScored: 114,
+    homeAllowed: 112,
+    awayScored: 112,
+    awayAllowed: 114,
+    homeCourtAdvantage: 2,
+    marginStdDev: 11.5,
+    totalStdDev: 18.0,
+    homeSpreadLine: -8.5,
+    totalPointsLine: 208.5,
+    currentHomeScore: 96,
+    currentAwayScore: 84,
+    remainingMinutes: 6,
+    totalMinutes: 48,
+    isLive: true,
+  });
+  assert.equal(live.isLive, true);
+  assert.ok(live.homeWin > 0.95);
+  assert.ok(live.homeSpreadCover > 0.75);
+  assert.ok(live.liveMarginStd < 11.5);
+  assert.equal(live.handicapLadder.length, 7);
+  assert.equal(live.totalLadder.length, 5);
 });

@@ -2,14 +2,17 @@ import {
   computeBasketballModel,
   computeFootballHalves,
   computeFootballPoisson,
+  computeLiveBasketballModel,
   computeLiveFootballPoisson,
   computePlayerProp,
   estimateFootballLambdas,
   evaluateBetBuilder,
   evaluateFootballCorrelatedSlip,
   evaluateMarketGroup,
+  parseBasketballRemainingMinutes,
   type BetBuilderLeg,
   type FootballLegKey,
+  type LiveBasketballModelResult,
   type MarketEvaluation,
   type NbaPropMarket,
   type PlayerPropResult,
@@ -40,6 +43,9 @@ let footballMarketTab: FootballMarketTab = 'ft';
 let lastFootballLambdas: { lambdaHome: number; lambdaAway: number } = { lambdaHome: 1.9, lambdaAway: 0.9 };
 let selectedFootballMatch: LiveMatch | null = null;
 let footballAutoRefreshTimer: number | null = null;
+let basketballLiveMode = false;
+let selectedBasketballMatch: LiveMatch | null = null;
+let basketballAutoRefreshTimer: number | null = null;
 let footballSlipLegs: Array<{ key: FootballLegKey; label: string }> = [];
 let globalSearchTimer: number | null = null;
 
@@ -306,6 +312,7 @@ function renderMatchStrip(sport: SportKey, matches: LiveMatch[]): void {
         if (m.odds?.awayDecimal) getInput('fb-odds-2').value = m.odds.awayDecimal.toFixed(2);
         applyFootballTeams(m.homeTeamId, m.awayTeamId);
       } else {
+        syncBasketballLiveMatch(m, getSelect('bb-league').value);
         applyBasketballTeams(m.homeTeamId, m.awayTeamId);
       }
       renderMatchStrip(sport, matches);
@@ -402,10 +409,12 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
         if (updatedMatch.odds?.homeSpread !== null && updatedMatch.odds?.homeSpread !== undefined) {
           getInput('bb-spread-line').value = String(updatedMatch.odds.homeSpread);
         }
+        syncBasketballLiveMatch(updatedMatch, league);
         applyBasketballTeams(updatedMatch.homeTeamId, updatedMatch.awayTeamId);
         void loadEnrichedLiveGame('basketball', league, updatedMatch.id, forceRefresh);
       } else {
         liveState.basketball.selectedMatchId = null;
+        syncBasketballLiveMatch(null, league);
         getEl('bb-enriched-game-card').classList.add('hidden');
         if (payload.teams.length >= 2) {
           getSelect('bb-home-team').value = payload.teams[0].id;
@@ -1116,6 +1125,98 @@ async function runGlobalFootballSearch(query: string): Promise<void> {
   }
 }
 
+function setBasketballLiveMode(live: boolean): void {
+  basketballLiveMode = live;
+  getEl('bb-mode-live').classList.toggle('active', live);
+  getEl('bb-mode-live').setAttribute('aria-pressed', String(live));
+  getEl('bb-mode-pre').classList.toggle('active', !live);
+  getEl('bb-mode-pre').setAttribute('aria-pressed', String(!live));
+  getEl('bb-live-inputs').classList.toggle('hidden', !live);
+}
+
+function syncBasketballLiveMatch(match: LiveMatch | null, league: string): void {
+  selectedBasketballMatch = match;
+  if (match && match.state === 'in') {
+    const parsed = parseBasketballRemainingMinutes(match.statusText, 'in', league);
+    const homePts = Number.parseInt(match.homeScore, 10);
+    const awayPts = Number.parseInt(match.awayScore, 10);
+    getInput('bb-live-home-score').value = Number.isFinite(homePts) ? String(homePts) : '0';
+    getInput('bb-live-away-score').value = Number.isFinite(awayPts) ? String(awayPts) : '0';
+    getInput('bb-live-rem-min').value = parsed.remainingMinutes.toFixed(1);
+    setBasketballLiveMode(true);
+  } else {
+    setBasketballLiveMode(false);
+  }
+}
+
+function renderBasketballHandicapBoard(model: LiveBasketballModelResult): void {
+  const board = getEl('bb-handicap-board');
+  const currentSpread = readNum('bb-spread-line');
+  const currentTotal = readNum('bb-total-line');
+  board.innerHTML = '';
+
+  const hcGroup = document.createElement('div');
+  const hcTitle = document.createElement('div');
+  hcTitle.className = 'mkt-group-title';
+  hcTitle.textContent = model.isLive
+    ? `Live Points Handicap Ladder (${model.remainingMinutes.toFixed(1)}m left • Home Line)`
+    : 'Points Handicap (Spread) Ladder (Home Line)';
+  hcGroup.appendChild(hcTitle);
+
+  const hcGrid = document.createElement('div');
+  hcGrid.className = 'mkt-btn-grid';
+  for (const row of model.handicapLadder) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mkt-btn';
+    if (currentSpread !== null && Math.abs(currentSpread - row.homeLine) < 0.01) {
+      btn.classList.add('selected');
+    }
+    const homeSign = row.homeLine > 0 ? '+' : '';
+    const awayLine = -row.homeLine;
+    const awaySign = awayLine > 0 ? '+' : '';
+    btn.innerHTML = `
+      <span class="mkt-label">H ${homeSign}${row.homeLine.toFixed(1)} / A ${awaySign}${awayLine.toFixed(1)}</span>
+      <span class="mkt-prob">H ${fmtPct(row.homeCoverProb)} (${fmtOdds(row.homeFairOdds)}) • A ${fmtPct(row.awayCoverProb)}</span>
+    `;
+    btn.addEventListener('click', () => {
+      getInput('bb-spread-line').value = row.homeLine.toFixed(1);
+      updateBasketball();
+    });
+    hcGrid.appendChild(btn);
+  }
+  hcGroup.appendChild(hcGrid);
+  board.appendChild(hcGroup);
+
+  const totGroup = document.createElement('div');
+  const totTitle = document.createElement('div');
+  totTitle.className = 'mkt-group-title';
+  totTitle.textContent = model.isLive ? 'Live Total Points Ladder (Over / Under)' : 'Total Points Ladder (Over / Under)';
+  totGroup.appendChild(totTitle);
+
+  const totGrid = document.createElement('div');
+  totGrid.className = 'mkt-btn-grid';
+  for (const row of model.totalLadder) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mkt-btn';
+    if (currentTotal !== null && Math.abs(currentTotal - row.line) < 0.01) {
+      btn.classList.add('selected');
+    }
+    btn.innerHTML = `
+      <span class="mkt-label">O/U ${row.line.toFixed(1)} Pts</span>
+      <span class="mkt-prob">O ${fmtPct(row.overProb)} (${fmtOdds(row.overFairOdds)}) • U ${fmtPct(row.underProb)}</span>
+    `;
+    btn.addEventListener('click', () => {
+      getInput('bb-total-line').value = row.line.toFixed(1);
+      updateBasketball();
+    });
+    totGrid.appendChild(btn);
+  }
+  totGroup.appendChild(totGrid);
+  board.appendChild(totGroup);
+}
+
 function updateBasketball(): void {
   const errorEl = getEl('bb-error');
   errorEl.classList.add('hidden');
@@ -1146,7 +1247,13 @@ function updateBasketball(): void {
     return;
   }
 
-  const model = computeBasketballModel({
+  const league = getSelect('bb-league').value;
+  const totalMinutes = league === 'nba' || league === 'nba-development' || league === 'pba' ? 48 : 40;
+  const liveHomeScore = readNum('bb-live-home-score') ?? 0;
+  const liveAwayScore = readNum('bb-live-away-score') ?? 0;
+  const remMin = readNum('bb-live-rem-min') ?? totalMinutes;
+
+  const model = computeLiveBasketballModel({
     homeScored,
     homeAllowed,
     awayScored,
@@ -1156,14 +1263,19 @@ function updateBasketball(): void {
     totalStdDev: totalStd,
     homeSpreadLine: spreadLine,
     totalPointsLine: totalLine,
+    currentHomeScore: liveHomeScore,
+    currentAwayScore: liveAwayScore,
+    remainingMinutes: basketballLiveMode ? remMin : totalMinutes,
+    totalMinutes,
+    isLive: basketballLiveMode,
   });
 
   const { bankroll, kellyMultiplier } = getBankrollSettings();
 
   const moneyline = evaluateMarketGroup(
     [
-      { label: 'Home Win (ML)', modelProb: model.homeWin, odds: readNum('bb-odds-home') },
-      { label: 'Away Win (ML)', modelProb: model.awayWin, odds: readNum('bb-odds-away') },
+      { label: model.isLive ? 'Live Home Win (ML)' : 'Home Win (ML)', modelProb: model.homeWin, odds: readNum('bb-odds-home') },
+      { label: model.isLive ? 'Live Away Win (ML)' : 'Away Win (ML)', modelProb: model.awayWin, odds: readNum('bb-odds-away') },
     ],
     bankroll,
     kellyMultiplier,
@@ -1174,8 +1286,8 @@ function updateBasketball(): void {
 
   const spread = evaluateMarketGroup(
     [
-      { label: `Home ${spreadLabelHome}`, modelProb: model.homeSpreadCover, odds: readNum('bb-odds-spread-home') },
-      { label: `Away ${spreadLabelAway}`, modelProb: model.awaySpreadCover, odds: readNum('bb-odds-spread-away') },
+      { label: `${model.isLive ? 'Live ' : ''}Home ${spreadLabelHome}`, modelProb: model.homeSpreadCover, odds: readNum('bb-odds-spread-home') },
+      { label: `${model.isLive ? 'Live ' : ''}Away ${spreadLabelAway}`, modelProb: model.awaySpreadCover, odds: readNum('bb-odds-spread-away') },
     ],
     bankroll,
     kellyMultiplier,
@@ -1183,8 +1295,8 @@ function updateBasketball(): void {
 
   const total = evaluateMarketGroup(
     [
-      { label: `Over ${totalLine}`, modelProb: model.overTotal, odds: readNum('bb-odds-over') },
-      { label: `Under ${totalLine}`, modelProb: model.underTotal, odds: readNum('bb-odds-under') },
+      { label: `${model.isLive ? 'Live ' : ''}Over ${totalLine}`, modelProb: model.overTotal, odds: readNum('bb-odds-over') },
+      { label: `${model.isLive ? 'Live ' : ''}Under ${totalLine}`, modelProb: model.underTotal, odds: readNum('bb-odds-under') },
     ],
     bankroll,
     kellyMultiplier,
@@ -1197,6 +1309,41 @@ function updateBasketball(): void {
   getEl('bb-overround').textContent =
     moneyline.overround !== null ? `ML Margin: ${(moneyline.overround * 100).toFixed(2)}%` : 'ML Margin: —';
 
+  getEl('bb-live-std-badge').textContent = model.isLive
+    ? `LIVE • ${model.remainingMinutes.toFixed(1)}m left • σ=${model.liveMarginStd.toFixed(1)}`
+    : 'Pre-Game';
+
+  const bannerEl = getEl('bb-live-match-banner');
+  const scorePill = getEl('bb-banner-score');
+  const clockEl = getEl('bb-banner-clock');
+  if (selectedBasketballMatch) {
+    getEl('bb-banner-teams').textContent = `${selectedBasketballMatch.awayTeamName} @ ${selectedBasketballMatch.homeTeamName}`;
+    if (selectedBasketballMatch.state !== 'pre' || model.isLive) {
+      scorePill.textContent = model.isLive
+        ? `${liveHomeScore} – ${liveAwayScore} (H–A)`
+        : `${selectedBasketballMatch.homeScore} – ${selectedBasketballMatch.awayScore}`;
+      scorePill.classList.remove('hidden');
+    } else {
+      scorePill.classList.add('hidden');
+    }
+    clockEl.textContent =
+      selectedBasketballMatch.state === 'in'
+        ? `LIVE • ${selectedBasketballMatch.statusText}`
+        : selectedBasketballMatch.statusText;
+    clockEl.classList.toggle('live', selectedBasketballMatch.state === 'in' || model.isLive);
+    bannerEl.classList.remove('hidden');
+  } else if (model.isLive) {
+    getEl('bb-banner-teams').textContent = 'Live In-Play Handicap Mode';
+    scorePill.textContent = `${liveHomeScore} – ${liveAwayScore} (H–A)`;
+    scorePill.classList.remove('hidden');
+    clockEl.textContent = `LIVE • ${model.remainingMinutes.toFixed(1)} min remaining`;
+    clockEl.classList.add('live');
+    bannerEl.classList.remove('hidden');
+  } else {
+    bannerEl.classList.add('hidden');
+  }
+
+  renderBasketballHandicapBoard(model);
   renderRows(getEl('bb-table-body'), [...moneyline.rows, ...spread.rows, ...total.rows]);
 }
 
@@ -3162,13 +3309,45 @@ document.addEventListener('DOMContentLoaded', () => {
 
   getSelect('bb-home-team').addEventListener('change', () => {
     liveState.basketball.selectedMatchId = null;
+    selectedBasketballMatch = null;
     applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
     if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
   });
   getSelect('bb-away-team').addEventListener('change', () => {
     liveState.basketball.selectedMatchId = null;
+    selectedBasketballMatch = null;
     applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
     if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
+  });
+
+  getEl('bb-mode-pre').addEventListener('click', () => {
+    setBasketballLiveMode(false);
+    updateBasketball();
+  });
+  getEl('bb-mode-live').addEventListener('click', () => {
+    setBasketballLiveMode(true);
+    updateBasketball();
+  });
+
+  const bbAutoBtn = getEl('bb-auto-refresh');
+  bbAutoBtn.addEventListener('click', () => {
+    if (basketballAutoRefreshTimer !== null) {
+      window.clearInterval(basketballAutoRefreshTimer);
+      basketballAutoRefreshTimer = null;
+      bbAutoBtn.classList.remove('active');
+      bbAutoBtn.setAttribute('aria-pressed', 'false');
+      bbAutoBtn.textContent = 'Auto-Refresh 30s: OFF';
+    } else {
+      bbAutoBtn.classList.add('active');
+      bbAutoBtn.setAttribute('aria-pressed', 'true');
+      bbAutoBtn.textContent = 'Auto-Refresh 30s: ON';
+      void loadLiveLeague('basketball', true);
+      basketballAutoRefreshTimer = window.setInterval(() => {
+        if (activeTab === 'basketball') {
+          void loadLiveLeague('basketball', true);
+        }
+      }, 30_000);
+    }
   });
 
   document.querySelectorAll('input, #kelly-multiplier').forEach((el) => {

@@ -1,9 +1,11 @@
 import {
   computeBasketballModel,
   computeFootballPoisson,
+  computeLiveBasketballModel,
   computeLiveFootballPoisson,
   estimateFootballLambdas,
   expectedValue,
+  parseBasketballRemainingMinutes,
 } from './math.js';
 
 export type SportKey = 'football' | 'basketball';
@@ -1389,32 +1391,70 @@ export function buildBasketballMatchSuggestions(data: LeagueLiveResponse): Sport
     if (!home || !away) continue;
 
     const isLive = m.state === 'in';
-    const base = computeBasketballModel({
-      homeScored: home.avgScored,
-      homeAllowed: home.avgAllowed,
-      awayScored: away.avgScored,
-      awayAllowed: away.avgAllowed,
-      homeCourtAdvantage: 3.0,
-      marginStdDev: 11.5,
-      totalStdDev: 18.0,
-      homeSpreadLine: 0,
-      totalPointsLine: 225.5,
-    });
+    const parsedClock = parseBasketballRemainingMinutes(m.statusText, m.state, data.league);
+    const curHome = Number.parseInt(m.homeScore, 10) || 0;
+    const curAway = Number.parseInt(m.awayScore, 10) || 0;
+
+    const base = isLive
+      ? computeLiveBasketballModel({
+          homeScored: home.avgScored,
+          homeAllowed: home.avgAllowed,
+          awayScored: away.avgScored,
+          awayAllowed: away.avgAllowed,
+          homeCourtAdvantage: 3.0,
+          marginStdDev: 11.5,
+          totalStdDev: 18.0,
+          homeSpreadLine: 0,
+          totalPointsLine: 225.5,
+          currentHomeScore: curHome,
+          currentAwayScore: curAway,
+          remainingMinutes: parsedClock.remainingMinutes,
+          totalMinutes: parsedClock.totalMinutes,
+          isLive: true,
+        })
+      : computeBasketballModel({
+          homeScored: home.avgScored,
+          homeAllowed: home.avgAllowed,
+          awayScored: away.avgScored,
+          awayAllowed: away.avgAllowed,
+          homeCourtAdvantage: 3.0,
+          marginStdDev: 11.5,
+          totalStdDev: 18.0,
+          homeSpreadLine: 0,
+          totalPointsLine: 225.5,
+        });
 
     const spreadLine = m.odds?.homeSpread ?? -(Math.round(base.expectedMargin * 2) / 2);
     const totalLine = m.odds?.overUnderLine ?? Math.round(base.expectedTotal) + 0.5;
 
-    const model = computeBasketballModel({
-      homeScored: home.avgScored,
-      homeAllowed: home.avgAllowed,
-      awayScored: away.avgScored,
-      awayAllowed: away.avgAllowed,
-      homeCourtAdvantage: 3.0,
-      marginStdDev: 11.5,
-      totalStdDev: 18.0,
-      homeSpreadLine: spreadLine,
-      totalPointsLine: totalLine,
-    });
+    const model = isLive
+      ? computeLiveBasketballModel({
+          homeScored: home.avgScored,
+          homeAllowed: home.avgAllowed,
+          awayScored: away.avgScored,
+          awayAllowed: away.avgAllowed,
+          homeCourtAdvantage: 3.0,
+          marginStdDev: 11.5,
+          totalStdDev: 18.0,
+          homeSpreadLine: spreadLine,
+          totalPointsLine: totalLine,
+          currentHomeScore: curHome,
+          currentAwayScore: curAway,
+          remainingMinutes: parsedClock.remainingMinutes,
+          totalMinutes: parsedClock.totalMinutes,
+          isLive: true,
+        })
+      : computeBasketballModel({
+          homeScored: home.avgScored,
+          homeAllowed: home.avgAllowed,
+          awayScored: away.avgScored,
+          awayAllowed: away.avgAllowed,
+          homeCourtAdvantage: 3.0,
+          marginStdDev: 11.5,
+          totalStdDev: 18.0,
+          homeSpreadLine: spreadLine,
+          totalPointsLine: totalLine,
+        });
 
     const homeSpLabel = spreadLine >= 0 ? `+${spreadLine}` : `${spreadLine}`;
     const awaySpVal = -spreadLine;
