@@ -3,8 +3,11 @@ import {
   computeFootballPoisson,
   computeLiveBasketballModel,
   computeLiveFootballPoisson,
+  computeTableTennisModel,
   estimateFootballLambdas,
   expectedValue,
+  kellyStakeFraction,
+  noVigProbabilities,
   parseBasketballRemainingMinutes,
 } from './math.js';
 
@@ -28,6 +31,14 @@ export interface LiveMatchOdds {
   homeSpread: number | null;
 }
 
+export type LiveProviderSource = 'espn' | 'sportapi' | 'api-sports' | 'odds-api' | '1xbet' | 'nba-cdn';
+
+export interface LiveMatchQuickStat {
+  label: string;
+  home: string;
+  away: string;
+}
+
 export interface LiveMatch {
   id: string;
   shortName: string;
@@ -41,6 +52,17 @@ export interface LiveMatch {
   awayTeamName: string;
   awayScore: string;
   odds: LiveMatchOdds | null;
+  leagueKey?: string;
+  leagueLabel?: string;
+  sources?: LiveProviderSource[];
+  homeLogo?: string;
+  awayLogo?: string;
+  homeRecord?: string;
+  awayRecord?: string;
+  periodScores?: { home: number[]; away: number[] };
+  quickStats?: LiveMatchQuickStat[];
+  topLeader?: string;
+  oneXBetUrl?: string;
 }
 
 export interface LeagueLiveResponse {
@@ -156,10 +178,22 @@ interface EspnScoreboardPayload {
       competitors?: Array<{
         homeAway?: string;
         score?: string;
+        linescores?: Array<{ value?: number; displayValue?: string }>;
+        records?: Array<{ summary?: string }>;
+        leaders?: Array<{
+          shortDisplayName?: string;
+          name?: string;
+          leaders?: Array<{
+            displayValue?: string;
+            athlete?: { shortName?: string; displayName?: string };
+          }>;
+        }>;
         team?: {
           id?: string;
           displayName?: string;
           shortDisplayName?: string;
+          logo?: string;
+          logos?: Array<{ href?: string }>;
         };
       }>;
     }>;
@@ -319,6 +353,37 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
         }
       : null;
 
+    const extractLinescores = (c: typeof home): number[] =>
+      Array.isArray(c.linescores)
+        ? c.linescores
+            .map((ls) => (typeof ls.value === 'number' ? ls.value : Number(ls.displayValue ?? NaN)))
+            .filter((n) => Number.isFinite(n))
+        : [];
+    const homePeriods = extractLinescores(home);
+    const awayPeriods = extractLinescores(away);
+    const periodScores =
+      homePeriods.length > 0 || awayPeriods.length > 0
+        ? { home: homePeriods, away: awayPeriods }
+        : undefined;
+
+    const pickLeaderSummary = (c: typeof home): string | null => {
+      const ptsGroup =
+        c.leaders?.find((g) => (g.name ?? '').toLowerCase() === 'points') ??
+        c.leaders?.[0];
+      const top = ptsGroup?.leaders?.[0];
+      const athlete = top?.athlete?.shortName || top?.athlete?.displayName;
+      if (!athlete || !top?.displayValue) return null;
+      const metric = ptsGroup?.shortDisplayName || 'PTS';
+      return `${athlete} (${top.displayValue} ${metric})`;
+    };
+    const leaderParts = [pickLeaderSummary(home), pickLeaderSummary(away)].filter((v): v is string => Boolean(v));
+    const topLeader = leaderParts.length > 0 ? leaderParts.join(' • ') : undefined;
+
+    const homeLogo = home.team.logo || home.team.logos?.[0]?.href || undefined;
+    const awayLogo = away.team.logo || away.team.logos?.[0]?.href || undefined;
+    const homeRecord = home.records?.[0]?.summary || undefined;
+    const awayRecord = away.records?.[0]?.summary || undefined;
+
     matches.push({
       id: ev.id,
       shortName: `${homeTeamName} vs ${awayTeamName}`,
@@ -332,6 +397,13 @@ export function parseEspnScoreboard(payload: EspnScoreboardPayload): LiveMatch[]
       awayTeamName,
       awayScore: away.score ?? '0',
       odds: parsedOdds,
+      sources: ['espn'],
+      ...(homeLogo ? { homeLogo } : {}),
+      ...(awayLogo ? { awayLogo } : {}),
+      ...(homeRecord ? { homeRecord } : {}),
+      ...(awayRecord ? { awayRecord } : {}),
+      ...(periodScores ? { periodScores } : {}),
+      ...(topLeader ? { topLeader } : {}),
     });
   }
 
@@ -435,7 +507,11 @@ export async function fetchLeagueLiveData(
     ]);
 
     const { teams, leagueAvgScored } = parseEspnStandings(standingsJson, sport);
-    const matches = parseEspnScoreboard(scoreboardJson);
+    const matches = parseEspnScoreboard(scoreboardJson).map((m) => ({
+      ...m,
+      leagueKey: league,
+      leagueLabel: leagueMeta.label,
+    }));
 
     const data: LeagueLiveResponse = {
       sport,
@@ -1634,14 +1710,20 @@ export interface TeamLiveState {
 export interface EnrichedLiveGameStats {
   // Football
   possession?: [number, number];
+  totalShots?: [number, number];
   shotsOnTarget?: [number, number];
   corners?: [number, number];
   liveXg?: [number, number];
+  yellowCards?: [number, number];
   redCards?: [number, number];
   // Basketball
   fgPct?: [number, number];
   threePct?: [number, number];
+  ftPct?: [number, number];
   rebounds?: [number, number];
+  assists?: [number, number];
+  steals?: [number, number];
+  blocks?: [number, number];
   turnovers?: [number, number];
   fouls?: [number, number];
 }
@@ -1679,8 +1761,9 @@ export interface EnrichedLiveGame {
   clock: string;
   home: TeamLiveState;
   away: TeamLiveState;
-  sources: ('espn' | 'sportapi' | 'api-sports' | 'odds-api' | '1xbet')[];
+  sources: LiveProviderSource[];
   stats?: EnrichedLiveGameStats;
+  winProb?: { home: number; away: number };
   playerStats?: {
     home: EnrichedPlayerStatLine[];
     away: EnrichedPlayerStatLine[];
@@ -1752,6 +1835,9 @@ interface EspnSummaryPayload {
     teams?: EspnSummaryBoxTeam[];
     players?: EspnSummaryBoxPlayersTeam[];
   };
+  winprobability?: Array<{
+    homeWinPercentage?: number;
+  }>;
   keyEvents?: Array<{
     clock?: { displayValue?: string };
     team?: { id?: string };
@@ -1877,24 +1963,38 @@ export function parseEspnSummaryToEnrichedGame(
   const stats: EnrichedLiveGameStats = {};
   if (sport === 'football') {
     const possession = pairStat(homeBox, awayBox, ['possessionPct', 'possession']);
+    const totalShots = pairStat(homeBox, awayBox, ['totalShots', 'shots', 'shotsSummary']);
     const shotsOnTarget = pairStat(homeBox, awayBox, ['shotsOnTarget', 'shots on goal', 'on target']);
     const corners = pairStat(homeBox, awayBox, ['wonCorners', 'corners']);
     const liveXg = pairStat(homeBox, awayBox, ['expectedGoals', 'xg']);
+    const fouls = pairStat(homeBox, awayBox, ['foulsCommitted', 'fouls']);
+    const yellowCards = pairStat(homeBox, awayBox, ['yellowCards', 'yellow cards']);
     const redCards = pairStat(homeBox, awayBox, ['redCards', 'red cards']);
     if (possession) stats.possession = possession;
+    if (totalShots) stats.totalShots = totalShots;
     if (shotsOnTarget) stats.shotsOnTarget = shotsOnTarget;
     if (corners) stats.corners = corners;
     if (liveXg) stats.liveXg = liveXg;
+    if (fouls) stats.fouls = fouls;
+    if (yellowCards) stats.yellowCards = yellowCards;
     if (redCards) stats.redCards = redCards;
   } else {
     const fgPct = pairStat(homeBox, awayBox, ['fieldGoalPct', 'fg%']);
     const threePct = pairStat(homeBox, awayBox, ['threePointFieldGoalPct', '3p%', '3pt%']);
+    const ftPct = pairStat(homeBox, awayBox, ['freeThrowPct', 'ft%']);
     const rebounds = pairStat(homeBox, awayBox, ['totalRebounds', 'rebounds']);
+    const assists = pairStat(homeBox, awayBox, ['assists', 'ast']);
+    const steals = pairStat(homeBox, awayBox, ['steals', 'stl']);
+    const blocks = pairStat(homeBox, awayBox, ['blocks', 'blk']);
     const turnovers = pairStat(homeBox, awayBox, ['turnovers', 'to']);
     const fouls = pairStat(homeBox, awayBox, ['fouls', 'personal fouls']);
     if (fgPct) stats.fgPct = fgPct;
     if (threePct) stats.threePct = threePct;
+    if (ftPct) stats.ftPct = ftPct;
     if (rebounds) stats.rebounds = rebounds;
+    if (assists) stats.assists = assists;
+    if (steals) stats.steals = steals;
+    if (blocks) stats.blocks = blocks;
     if (turnovers) stats.turnovers = turnovers;
     if (fouls) stats.fouls = fouls;
   }
@@ -2026,6 +2126,16 @@ export function parseEspnSummaryToEnrichedGame(
     }
   }
 
+  let winProb: { home: number; away: number } | undefined;
+  if (Array.isArray(payload.winprobability) && payload.winprobability.length > 0) {
+    const latestWp = payload.winprobability[payload.winprobability.length - 1];
+    const hWp = latestWp?.homeWinPercentage;
+    if (typeof hWp === 'number' && Number.isFinite(hWp) && hWp >= 0 && hWp <= 1) {
+      const homePct = Math.round(hWp * 1000) / 10;
+      winProb = { home: homePct, away: Math.round((100 - homePct) * 10) / 10 };
+    }
+  }
+
   return {
     id: payload.header?.id ?? eventId,
     sport,
@@ -2036,6 +2146,7 @@ export function parseEspnSummaryToEnrichedGame(
     away,
     sources: ['espn'],
     ...(Object.keys(stats).length > 0 ? { stats } : {}),
+    ...(winProb ? { winProb } : {}),
     ...(playerStats ? { playerStats } : {}),
     ...(recentEvents.length > 0 ? { recentEvents } : {}),
     ...(liveOdds ? { liveOdds } : {}),
@@ -2198,9 +2309,209 @@ async function enrichWithSportApi(game: EnrichedLiveGame, apiKey: string): Promi
   }
 }
 
-async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Promise<void> {
-  if (game.sport !== 'football' || game.status === 'scheduled') return;
+interface NbaCdnTeamRaw {
+  teamId?: number;
+  teamName?: string;
+  teamCity?: string;
+  teamTricode?: string;
+  wins?: number;
+  losses?: number;
+  score?: number;
+  periods?: Array<{ period?: number; score?: number }>;
+}
+
+interface NbaCdnLeaderRaw {
+  name?: string;
+  position?: string;
+  points?: number;
+  rebounds?: number;
+  assists?: number;
+}
+
+export interface NbaCdnScoreboardPayload {
+  scoreboard?: {
+    games?: Array<{
+      gameId?: string;
+      gameStatus?: number; // 1 = scheduled, 2 = live, 3 = final
+      gameStatusText?: string;
+      gameTimeUTC?: string;
+      homeTeam?: NbaCdnTeamRaw;
+      awayTeam?: NbaCdnTeamRaw;
+      gameLeaders?: {
+        homeLeaders?: NbaCdnLeaderRaw;
+        awayLeaders?: NbaCdnLeaderRaw;
+      };
+    }>;
+  };
+}
+
+export interface NbaCdnGameSummary {
+  gameId: string;
+  state: 'pre' | 'in' | 'post';
+  statusText: string;
+  homeName: string;
+  awayName: string;
+  homeScore: number;
+  awayScore: number;
+  homeRecord: string;
+  awayRecord: string;
+  homePeriods: number[];
+  awayPeriods: number[];
+  homeLeader?: EnrichedPlayerStatLine;
+  awayLeader?: EnrichedPlayerStatLine;
+}
+
+export function parseNbaCdnScoreboard(payload: NbaCdnScoreboardPayload): NbaCdnGameSummary[] {
+  const games = payload.scoreboard?.games;
+  if (!Array.isArray(games)) return [];
+  const out: NbaCdnGameSummary[] = [];
+
+  for (const g of games) {
+    const gameId = (g.gameId ?? '').trim();
+    const ht = g.homeTeam;
+    const at = g.awayTeam;
+    const homeName = `${ht?.teamCity ?? ''} ${ht?.teamName ?? ''}`.trim();
+    const awayName = `${at?.teamCity ?? ''} ${at?.teamName ?? ''}`.trim();
+    if (!gameId || !homeName || !awayName) continue;
+
+    const state: 'pre' | 'in' | 'post' = g.gameStatus === 2 ? 'in' : g.gameStatus === 3 ? 'post' : 'pre';
+    const phTime = state === 'pre' ? formatPhilippineTime(g.gameTimeUTC) : null;
+    const statusText = (phTime ?? g.gameStatusText?.trim() ?? (state === 'in' ? 'LIVE' : 'Scheduled')).trim();
+
+    const mapPeriods = (t: NbaCdnTeamRaw | undefined): number[] =>
+      Array.isArray(t?.periods)
+        ? t.periods
+            .map((p) => Number(p.score ?? NaN))
+            .filter((n) => Number.isFinite(n))
+        : [];
+
+    const mapLeader = (l: NbaCdnLeaderRaw | undefined): EnrichedPlayerStatLine | undefined => {
+      const name = (l?.name ?? '').trim();
+      if (!name) return undefined;
+      const pts = typeof l?.points === 'number' ? l.points : 0;
+      const reb = typeof l?.rebounds === 'number' ? l.rebounds : 0;
+      const ast = typeof l?.assists === 'number' ? l.assists : 0;
+      if (pts === 0 && reb === 0 && ast === 0) return undefined;
+      return {
+        name,
+        position: l?.position || undefined,
+        pts,
+        reb,
+        ast,
+        statLine: `${pts} PTS • ${reb} REB • ${ast} AST`,
+      };
+    };
+
+    out.push({
+      gameId,
+      state,
+      statusText,
+      homeName,
+      awayName,
+      homeScore: Number(ht?.score ?? 0),
+      awayScore: Number(at?.score ?? 0),
+      homeRecord: typeof ht?.wins === 'number' && typeof ht?.losses === 'number' ? `${ht.wins}-${ht.losses}` : '',
+      awayRecord: typeof at?.wins === 'number' && typeof at?.losses === 'number' ? `${at.wins}-${at.losses}` : '',
+      homePeriods: mapPeriods(ht),
+      awayPeriods: mapPeriods(at),
+      homeLeader: mapLeader(g.gameLeaders?.homeLeaders),
+      awayLeader: mapLeader(g.gameLeaders?.awayLeaders),
+    });
+  }
+  return out;
+}
+
+let nbaCdnCache: { expiresAt: number; games: NbaCdnGameSummary[] } | null = null;
+
+async function fetchNbaCdnScoreboard(forceRefresh = false): Promise<NbaCdnGameSummary[]> {
+  const now = Date.now();
+  if (!forceRefresh && nbaCdnCache && nbaCdnCache.expiresAt > now) {
+    return nbaCdnCache.games;
+  }
   try {
+    const res = await fetch('https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json', {
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return nbaCdnCache?.games ?? [];
+    const payload = (await res.json()) as NbaCdnScoreboardPayload;
+    const games = parseNbaCdnScoreboard(payload);
+    nbaCdnCache = { expiresAt: now + 20_000, games };
+    return games;
+  } catch {
+    return nbaCdnCache?.games ?? [];
+  }
+}
+
+async function enrichWithNbaCdn(game: EnrichedLiveGame): Promise<void> {
+  if (game.sport !== 'basketball') return;
+  try {
+    const games = await fetchNbaCdnScoreboard(false);
+    const match = games.find(
+      (g) => teamsRoughlyMatch(g.homeName, game.home.name) && teamsRoughlyMatch(g.awayName, game.away.name),
+    );
+    if (!match) return;
+
+    if (game.home.periodScores.length === 0 && match.homePeriods.length > 0) {
+      game.home.periodScores = match.homePeriods;
+    }
+    if (game.away.periodScores.length === 0 && match.awayPeriods.length > 0) {
+      game.away.periodScores = match.awayPeriods;
+    }
+    if (!game.home.record && match.homeRecord) game.home.record = match.homeRecord;
+    if (!game.away.record && match.awayRecord) game.away.record = match.awayRecord;
+
+    if (!game.playerStats && (match.homeLeader || match.awayLeader)) {
+      game.playerStats = {
+        home: match.homeLeader ? [match.homeLeader] : [],
+        away: match.awayLeader ? [match.awayLeader] : [],
+      };
+    }
+    if (!game.sources.includes('nba-cdn')) game.sources.push('nba-cdn');
+  } catch {
+    // Optional enrichment hook: fail silently
+  }
+}
+
+async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Promise<void> {
+  if (game.status === 'scheduled') return;
+  try {
+    if (game.sport === 'basketball') {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const res = await fetch(`https://v1.basketball.api-sports.io/games?date=${todayIso}`, {
+        headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        response?: Array<{
+          teams?: { home?: { name?: string; logo?: string }; away?: { name?: string; logo?: string } };
+          scores?: {
+            home?: { quarter_1?: number | null; quarter_2?: number | null; quarter_3?: number | null; quarter_4?: number | null; over_time?: number | null };
+            away?: { quarter_1?: number | null; quarter_2?: number | null; quarter_3?: number | null; quarter_4?: number | null; over_time?: number | null };
+          };
+        }>;
+      };
+      const match = json.response?.find(
+        (g) =>
+          teamsRoughlyMatch(g.teams?.home?.name ?? '', game.home.name) &&
+          teamsRoughlyMatch(g.teams?.away?.name ?? '', game.away.name),
+      );
+      if (!match) return;
+      const qList = (s: NonNullable<NonNullable<typeof match.scores>['home']> | undefined): number[] =>
+        [s?.quarter_1, s?.quarter_2, s?.quarter_3, s?.quarter_4, s?.over_time].filter(
+          (v): v is number => typeof v === 'number' && Number.isFinite(v),
+        );
+      const hp = qList(match.scores?.home);
+      const ap = qList(match.scores?.away);
+      if (game.home.periodScores.length === 0 && hp.length > 0) game.home.periodScores = hp;
+      if (game.away.periodScores.length === 0 && ap.length > 0) game.away.periodScores = ap;
+      if (!game.home.logo && match.teams?.home?.logo) game.home.logo = match.teams.home.logo;
+      if (!game.away.logo && match.teams?.away?.logo) game.away.logo = match.teams.away.logo;
+      if (!game.sources.includes('api-sports')) game.sources.push('api-sports');
+      return;
+    }
+
     const res = await fetch('https://v3.football.api-sports.io/fixtures?live=all', {
       headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
       signal: AbortSignal.timeout(5000),
@@ -2209,7 +2520,7 @@ async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Prom
     const json = (await res.json()) as {
       response?: Array<{
         fixture?: { id?: number };
-        teams?: { home?: { name?: string }; away?: { name?: string } };
+        teams?: { home?: { name?: string; logo?: string }; away?: { name?: string; logo?: string } };
       }>;
     };
     const match = json.response?.find(
@@ -2219,6 +2530,8 @@ async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Prom
     );
     const fixtureId = match?.fixture?.id;
     if (!fixtureId) return;
+    if (!game.home.logo && match?.teams?.home?.logo) game.home.logo = match.teams.home.logo;
+    if (!game.away.logo && match?.teams?.away?.logo) game.away.logo = match.teams.away.logo;
 
     const statsRes = await fetch(
       `https://v3.football.api-sports.io/fixtures/statistics?fixture=${encodeURIComponent(String(fixtureId))}`,
@@ -2246,19 +2559,28 @@ async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Prom
     const possH = getVal(homeStats, 'Ball Possession');
     const possA = getVal(awayStats, 'Ball Possession');
     if (!nextStats.possession && possH !== null && possA !== null) nextStats.possession = [possH, possA];
+    const shotsH = getVal(homeStats, 'Total Shots');
+    const shotsA = getVal(awayStats, 'Total Shots');
+    if (!nextStats.totalShots && shotsH !== null && shotsA !== null) nextStats.totalShots = [shotsH, shotsA];
     const sotH = getVal(homeStats, 'Shots on Goal');
     const sotA = getVal(awayStats, 'Shots on Goal');
     if (!nextStats.shotsOnTarget && sotH !== null && sotA !== null) nextStats.shotsOnTarget = [sotH, sotA];
     const corH = getVal(homeStats, 'Corner Kicks');
     const corA = getVal(awayStats, 'Corner Kicks');
     if (!nextStats.corners && corH !== null && corA !== null) nextStats.corners = [corH, corA];
+    const ycH = getVal(homeStats, 'Yellow Cards');
+    const ycA = getVal(awayStats, 'Yellow Cards');
+    if (!nextStats.yellowCards && ycH !== null && ycA !== null) nextStats.yellowCards = [ycH, ycA];
+    const rcH = getVal(homeStats, 'Red Cards');
+    const rcA = getVal(awayStats, 'Red Cards');
+    if (!nextStats.redCards && rcH !== null && rcA !== null) nextStats.redCards = [rcH, rcA];
 
     if (Object.keys(nextStats).length > 0) {
       game.stats = nextStats;
       if (!game.sources.includes('api-sports')) game.sources.push('api-sports');
     }
   } catch {
-    // Optional enrichment hook: fail silently so ESPN data still renders
+    // Optional enrichment hook: fail silently so primary data still renders
   }
 }
 
@@ -2322,6 +2644,21 @@ async function enrichWithOddsApi(game: EnrichedLiveGame, apiKey: string): Promis
   }
 }
 
+async function runSecondaryEnrichmentHooks(enriched: EnrichedLiveGame, include1xBetLink: boolean): Promise<void> {
+  const sportApiKey = process.env.SPORTAPI_KEY?.trim();
+  const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
+  const oddsApiKey = process.env.ODDS_API_KEY?.trim();
+  const hooks: Promise<void>[] = [];
+  if (include1xBetLink) hooks.push(enrichWith1xBetDirectUrl(enriched));
+  if (enriched.sport === 'basketball') hooks.push(enrichWithNbaCdn(enriched));
+  if (sportApiKey) hooks.push(enrichWithSportApi(enriched, sportApiKey));
+  if (apiSportsKey) hooks.push(enrichWithApiSports(enriched, apiSportsKey));
+  if (oddsApiKey) hooks.push(enrichWithOddsApi(enriched, oddsApiKey));
+  if (hooks.length > 0) {
+    await Promise.allSettled(hooks);
+  }
+}
+
 const enrichedGameCache = new Map<string, { expiresAt: number; data: EnrichedLiveGame }>();
 
 export async function fetchEnrichedLiveGame(
@@ -2347,6 +2684,7 @@ export async function fetchEnrichedLiveGame(
 
   if (sport === 'football' && leagueMeta.provider === '1xbet') {
     const enriched = await fetch1xBetFootballEnrichedGame(eventId, forceRefresh);
+    await runSecondaryEnrichmentHooks(enriched, false);
     const ttlMs = enriched.status === 'live' ? 15_000 : 60_000;
     enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
     return enriched;
@@ -2354,6 +2692,7 @@ export async function fetchEnrichedLiveGame(
 
   if (sport === 'basketball' && leagueMeta.provider === '1xbet') {
     const enriched = await fetch1xBetBasketballEnrichedGame(eventId, forceRefresh);
+    await runSecondaryEnrichmentHooks(enriched, false);
     const ttlMs = enriched.status === 'live' ? 15_000 : 60_000;
     enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
     return enriched;
@@ -2361,10 +2700,21 @@ export async function fetchEnrichedLiveGame(
 
   if (sport === 'basketball' && leagueMeta.provider === 'api-sports') {
     const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
-    if (!apiSportsKey) {
-      throw new Error(`Live match center for ${leagueMeta.label} requires API_SPORTS_KEY.`);
+    if (oneXBetBasketballEventMap.has(eventId) || !apiSportsKey) {
+      try {
+        const enriched = await fetch1xBetBasketballEnrichedGame(eventId, forceRefresh);
+        enriched.league = league;
+        await runSecondaryEnrichmentHooks(enriched, false);
+        const ttlMs = enriched.status === 'live' ? 15_000 : 60_000;
+        enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
+        return enriched;
+      } catch (err) {
+        if (!apiSportsKey) {
+          throw err instanceof Error ? err : new Error(`Live match center for ${leagueMeta.label} requires API_SPORTS_KEY or an active 1xBet event.`);
+        }
+      }
     }
-    const enriched = await fetchApiSportsBasketballEnrichedGame(league, eventId, apiSportsKey);
+    const enriched = await fetchApiSportsBasketballEnrichedGame(league, eventId, apiSportsKey!);
     const ttlMs = enriched.status === 'live' ? 20_000 : 90_000;
     enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
     return enriched;
@@ -2374,15 +2724,7 @@ export async function fetchEnrichedLiveGame(
   try {
     const payload = await fetchEspnJson<EspnSummaryPayload>(summaryPath);
     const enriched = parseEspnSummaryToEnrichedGame(payload, sport, league, eventId);
-
-    const sportApiKey = process.env.SPORTAPI_KEY?.trim();
-    const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
-    const oddsApiKey = process.env.ODDS_API_KEY?.trim();
-    const hooks: Promise<void>[] = [enrichWith1xBetDirectUrl(enriched)];
-    if (sportApiKey) hooks.push(enrichWithSportApi(enriched, sportApiKey));
-    if (apiSportsKey) hooks.push(enrichWithApiSports(enriched, apiSportsKey));
-    if (oddsApiKey) hooks.push(enrichWithOddsApi(enriched, oddsApiKey));
-    await Promise.allSettled(hooks);
+    await runSecondaryEnrichmentHooks(enriched, true);
 
     const ttlMs = enriched.status === 'live' ? 20_000 : 90_000;
     enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
@@ -2391,6 +2733,283 @@ export async function fetchEnrichedLiveGame(
     if (cached) return cached.data;
     throw err;
   }
+}
+
+export interface LiveGamesAggregatedResponse {
+  sport: SportKey;
+  updatedAt: string;
+  liveCount: number;
+  totalCount: number;
+  providersUsed: LiveProviderSource[];
+  matches: LiveMatch[];
+}
+
+/**
+ * Pure multi-provider deduplication and merging helper:
+ * merges overlapping games from ESPN, 1xBet Global, NBA Live CDN, and keyed feeds
+ * while preserving exact 1xBet deep links, live odds, logos, period splits, and quick stats.
+ */
+export function mergeMultiProviderLiveMatches(batches: LiveMatch[][]): LiveMatch[] {
+  const merged: LiveMatch[] = [];
+
+  for (const batch of batches) {
+    for (const incoming of batch) {
+      const existing = merged.find(
+        (m) =>
+          teamsRoughlyMatch(m.homeTeamName, incoming.homeTeamName) &&
+          teamsRoughlyMatch(m.awayTeamName, incoming.awayTeamName),
+      );
+
+      if (!existing) {
+        merged.push({
+          ...incoming,
+          sources: incoming.sources ? [...incoming.sources] : undefined,
+          quickStats: incoming.quickStats ? [...incoming.quickStats] : undefined,
+        });
+        continue;
+      }
+
+      const combinedSources = new Set<LiveProviderSource>([
+        ...(existing.sources ?? []),
+        ...(incoming.sources ?? []),
+      ]);
+      if (combinedSources.size > 0) {
+        existing.sources = Array.from(combinedSources);
+      }
+
+      if (existing.state !== 'in' && incoming.state === 'in') {
+        existing.state = 'in';
+        existing.statusText = incoming.statusText;
+        existing.homeScore = incoming.homeScore;
+        existing.awayScore = incoming.awayScore;
+        existing.liveMinute = incoming.liveMinute ?? existing.liveMinute;
+      }
+      if (!existing.homeLogo && incoming.homeLogo) existing.homeLogo = incoming.homeLogo;
+      if (!existing.awayLogo && incoming.awayLogo) existing.awayLogo = incoming.awayLogo;
+      if (!existing.homeRecord && incoming.homeRecord) existing.homeRecord = incoming.homeRecord;
+      if (!existing.awayRecord && incoming.awayRecord) existing.awayRecord = incoming.awayRecord;
+      if (!existing.leagueLabel && incoming.leagueLabel) existing.leagueLabel = incoming.leagueLabel;
+      if (!existing.oneXBetUrl && incoming.oneXBetUrl) existing.oneXBetUrl = incoming.oneXBetUrl;
+      if (!existing.topLeader && incoming.topLeader) existing.topLeader = incoming.topLeader;
+
+      if (
+        incoming.periodScores &&
+        (!existing.periodScores ||
+          incoming.periodScores.home.length > existing.periodScores.home.length)
+      ) {
+        existing.periodScores = incoming.periodScores;
+      }
+
+      if (incoming.quickStats && incoming.quickStats.length > 0) {
+        const current = existing.quickStats ?? [];
+        const seenLabels = new Set(current.map((q) => q.label.toLowerCase()));
+        for (const q of incoming.quickStats) {
+          if (!seenLabels.has(q.label.toLowerCase())) {
+            current.push(q);
+            seenLabels.add(q.label.toLowerCase());
+          }
+        }
+        existing.quickStats = current.slice(0, 6);
+      }
+
+      if (incoming.odds) {
+        if (!existing.odds) {
+          existing.odds = { ...incoming.odds };
+        } else {
+          existing.odds = {
+            homeDecimal: existing.odds.homeDecimal ?? incoming.odds.homeDecimal,
+            drawDecimal: existing.odds.drawDecimal ?? incoming.odds.drawDecimal,
+            awayDecimal: existing.odds.awayDecimal ?? incoming.odds.awayDecimal,
+            overUnderLine: existing.odds.overUnderLine ?? incoming.odds.overUnderLine,
+            homeSpread: existing.odds.homeSpread ?? incoming.odds.homeSpread,
+          };
+        }
+      }
+    }
+  }
+
+  const rank = (s: LiveMatch['state']): number => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+  merged.sort((a, b) => {
+    const rDiff = rank(a.state) - rank(b.state);
+    if (rDiff !== 0) return rDiff;
+    const srcDiff = (b.sources?.length ?? 0) - (a.sources?.length ?? 0);
+    if (srcDiff !== 0) return srcDiff;
+    return (b.quickStats?.length ?? 0) - (a.quickStats?.length ?? 0);
+  });
+  return merged;
+}
+
+const aggregatedLiveGamesCache = new Map<string, { expiresAt: number; data: LiveGamesAggregatedResponse }>();
+
+export async function fetchAggregatedLiveGames(
+  sport: SportKey,
+  league?: string,
+  liveOnly = false,
+  forceRefresh = false,
+): Promise<LiveGamesAggregatedResponse> {
+  const normalizedLeague = league && league in ALLOWED_LEAGUES[sport] ? league : 'all';
+  const cacheKey = `${sport}:${normalizedLeague}:${liveOnly ? 'live' : 'all'}`;
+  const now = Date.now();
+  const cached = aggregatedLiveGamesCache.get(cacheKey);
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+
+  const batches: LiveMatch[][] = [];
+
+  if (normalizedLeague !== 'all' && normalizedLeague !== '1xbet-all') {
+    const [primaryRes, oneXBetRes, nbaCdnRes] = await Promise.allSettled([
+      fetchLeagueLiveData(sport, normalizedLeague, forceRefresh),
+      fetchLeagueLiveData(sport, '1xbet-all', false),
+      sport === 'basketball' && normalizedLeague === 'nba' ? fetchNbaCdnScoreboard(forceRefresh) : Promise.resolve([]),
+    ]);
+    if (primaryRes.status === 'fulfilled') {
+      const lgLabel = ALLOWED_LEAGUES[sport][normalizedLeague]?.label ?? normalizedLeague;
+      batches.push(
+        primaryRes.value.matches.map((m) => ({
+          ...m,
+          leagueKey: m.leagueKey ?? normalizedLeague,
+          leagueLabel: m.leagueLabel ?? lgLabel,
+          sources: m.sources ?? ['espn'],
+        })),
+      );
+    }
+    if (nbaCdnRes.status === 'fulfilled' && nbaCdnRes.value.length > 0) {
+      batches.push(
+        nbaCdnRes.value.map((g) => ({
+          id: g.gameId,
+          shortName: `${g.awayName} @ ${g.homeName}`,
+          statusText: g.statusText,
+          state: g.state,
+          liveMinute: null,
+          homeTeamId: `nbacdn-${g.gameId}-h`,
+          homeTeamName: g.homeName,
+          homeScore: g.state === 'pre' ? '' : String(g.homeScore),
+          awayTeamId: `nbacdn-${g.gameId}-a`,
+          awayTeamName: g.awayName,
+          awayScore: g.state === 'pre' ? '' : String(g.awayScore),
+          odds: null,
+          leagueKey: 'nba',
+          leagueLabel: 'NBA',
+          sources: ['nba-cdn'],
+          homeRecord: g.homeRecord || undefined,
+          awayRecord: g.awayRecord || undefined,
+          periodScores:
+            g.homePeriods.length > 0 || g.awayPeriods.length > 0
+              ? { home: g.homePeriods, away: g.awayPeriods }
+              : undefined,
+          topLeader: [
+            g.homeLeader ? `${g.homeLeader.name} (${g.homeLeader.pts ?? 0}p/${g.homeLeader.reb ?? 0}r/${g.homeLeader.ast ?? 0}a)` : '',
+            g.awayLeader ? `${g.awayLeader.name} (${g.awayLeader.pts ?? 0}p/${g.awayLeader.reb ?? 0}r/${g.awayLeader.ast ?? 0}a)` : '',
+          ]
+            .filter(Boolean)
+            .join(' • ') || undefined,
+        })),
+      );
+    }
+    if (oneXBetRes.status === 'fulfilled' && batches.length > 0) {
+      // Only merge matching 1xBet entries into the selected league so we don't pollute a single-league view
+      const primary = batches[0];
+      const matching1xBet = oneXBetRes.value.matches.filter((xm) =>
+        primary.some(
+          (pm) =>
+            teamsRoughlyMatch(pm.homeTeamName, xm.homeTeamName) &&
+            teamsRoughlyMatch(pm.awayTeamName, xm.awayTeamName),
+        ),
+      );
+      if (matching1xBet.length > 0) batches.push(matching1xBet);
+    }
+  } else {
+    const espnLeagues =
+      sport === 'football'
+        ? (['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa', 'usa.1', 'bra.1'] as const)
+        : (['nba', 'mens-college-basketball', 'womens-college-basketball', 'euroleague', 'nbl', 'wnba', 'nba-development'] as const);
+
+    const [oneXBetRes, espnResults, nbaCdnRes] = await Promise.all([
+      fetchLeagueLiveData(sport, '1xbet-all', forceRefresh).catch(() => null),
+      Promise.allSettled(
+        espnLeagues.map(async (lg) => ({
+          lg,
+          data: await fetchLeagueLiveData(sport, lg, false),
+        })),
+      ),
+      sport === 'basketball' ? fetchNbaCdnScoreboard(forceRefresh) : Promise.resolve([]),
+    ]);
+
+    for (const r of espnResults) {
+      if (r.status !== 'fulfilled') continue;
+      const { lg, data } = r.value;
+      const lgLabel = ALLOWED_LEAGUES[sport][lg]?.label ?? data.leagueName;
+      batches.push(
+        data.matches.map((m) => ({
+          ...m,
+          leagueKey: lg,
+          leagueLabel: lgLabel,
+          sources: m.sources ?? ['espn'],
+        })),
+      );
+    }
+
+    if (nbaCdnRes.length > 0) {
+      batches.push(
+        nbaCdnRes.map((g) => ({
+          id: g.gameId,
+          shortName: `${g.awayName} @ ${g.homeName}`,
+          statusText: g.statusText,
+          state: g.state,
+          liveMinute: null,
+          homeTeamId: `nbacdn-${g.gameId}-h`,
+          homeTeamName: g.homeName,
+          homeScore: g.state === 'pre' ? '' : String(g.homeScore),
+          awayTeamId: `nbacdn-${g.gameId}-a`,
+          awayTeamName: g.awayName,
+          awayScore: g.state === 'pre' ? '' : String(g.awayScore),
+          odds: null,
+          leagueKey: 'nba',
+          leagueLabel: 'NBA',
+          sources: ['nba-cdn'],
+          homeRecord: g.homeRecord || undefined,
+          awayRecord: g.awayRecord || undefined,
+          periodScores:
+            g.homePeriods.length > 0 || g.awayPeriods.length > 0
+              ? { home: g.homePeriods, away: g.awayPeriods }
+              : undefined,
+          topLeader: [
+            g.homeLeader ? `${g.homeLeader.name} (${g.homeLeader.pts ?? 0}p/${g.homeLeader.reb ?? 0}r/${g.homeLeader.ast ?? 0}a)` : '',
+            g.awayLeader ? `${g.awayLeader.name} (${g.awayLeader.pts ?? 0}p/${g.awayLeader.reb ?? 0}r/${g.awayLeader.ast ?? 0}a)` : '',
+          ]
+            .filter(Boolean)
+            .join(' • ') || undefined,
+        })),
+      );
+    }
+
+    if (oneXBetRes && oneXBetRes.matches.length > 0) {
+      batches.push(oneXBetRes.matches);
+    }
+  }
+
+  let matches = mergeMultiProviderLiveMatches(batches);
+  if (liveOnly) {
+    matches = matches.filter((m) => m.state === 'in');
+  }
+
+  const providersSet = new Set<LiveProviderSource>();
+  for (const m of matches) {
+    for (const s of m.sources ?? []) providersSet.add(s);
+  }
+
+  const response: LiveGamesAggregatedResponse = {
+    sport,
+    updatedAt: new Date().toISOString(),
+    liveCount: matches.filter((m) => m.state === 'in').length,
+    totalCount: matches.length,
+    providersUsed: Array.from(providersSet),
+    matches,
+  };
+
+  aggregatedLiveGamesCache.set(cacheKey, { expiresAt: now + 20_000, data: response });
+  return response;
 }
 
 // ============================================================================
@@ -2586,6 +3205,34 @@ function getManilaDateIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function matchesAsianBasketballLeague(
+  league: string,
+  subLeagueName: string,
+  homeName: string,
+  awayName: string,
+): boolean {
+  const lg = subLeagueName.toLowerCase();
+  const baseTeams = ASIAN_BASKETBALL_TEAMS[league] ?? [];
+  const teamMatch =
+    baseTeams.length > 0 &&
+    (baseTeams.some((t) => teamsRoughlyMatch(t.name, homeName) || teamsRoughlyMatch(t.shortName, homeName)) ||
+      baseTeams.some((t) => teamsRoughlyMatch(t.name, awayName) || teamsRoughlyMatch(t.shortName, awayName)));
+
+  if (league === 'pba') {
+    if (/\bpba\b|philippine\s+basketball\s+association|philippines\.?\s*pba/i.test(lg)) return true;
+    return teamMatch;
+  }
+  if (league === 'kbl') {
+    if (/(?<!w)\bkbl\b|korean?\s+basketball\s+league|(?:south\s+)?korea\.?\s*kbl/i.test(lg)) return true;
+    return teamMatch;
+  }
+  if (league === 'jbl') {
+    if (/\bb\.?\s*league\b|\bjbl\b|japan\.?\s*(?:b\.?\s*league|b1|b2|jbl)/i.test(lg)) return true;
+    return teamMatch;
+  }
+  return false;
+}
+
 async function fetchAsianBasketballLeagueData(
   league: string,
   leagueName: string,
@@ -2595,8 +3242,28 @@ async function fetchAsianBasketballLeagueData(
   const teamById = new Map<string, LiveTeamStats>();
   for (const t of baseTeams) teamById.set(t.id, t);
 
-  let matches: LiveMatch[] = [];
+  const defaultPpg = league === 'pba' ? 98.5 : 80.5;
+  const matches: LiveMatch[] = [];
   const apiKey = process.env.API_SPORTS_KEY?.trim();
+
+  const resolveOrRegisterTeam = (tid: string, tname: string, fallbackStats?: LiveTeamStats): string => {
+    const matchedBase = baseTeams.find(
+      (b) => teamsRoughlyMatch(b.name, tname) || teamsRoughlyMatch(b.shortName, tname),
+    );
+    if (matchedBase) return matchedBase.id;
+    if (!teamById.has(tid)) {
+      teamById.set(tid, {
+        id: tid,
+        name: tname,
+        shortName: fallbackStats?.shortName ?? tname.slice(0, 16),
+        record: fallbackStats?.record ?? league.toUpperCase(),
+        gamesPlayed: fallbackStats?.gamesPlayed ?? 15,
+        avgScored: fallbackStats?.avgScored ?? defaultPpg,
+        avgAllowed: fallbackStats?.avgAllowed ?? defaultPpg,
+      });
+    }
+    return tid;
+  };
 
   if (apiKey && apiSportsLeagueId > 0) {
     try {
@@ -2610,41 +3277,70 @@ async function fetchAsianBasketballLeagueData(
       );
       if (res.ok) {
         const json = (await res.json()) as { response?: ApiSportsBasketballGame[] };
-        matches = parseApiSportsBasketballGames(json.response ?? []);
-        // Ensure any live API-Sports team IDs exist in the team dropdown
-        const defaultPpg = league === 'pba' ? 98.5 : 80.5;
-        for (const m of matches) {
-          for (const [tid, tname] of [
-            [m.homeTeamId, m.homeTeamName],
-            [m.awayTeamId, m.awayTeamName],
-          ] as const) {
-            if (!teamById.has(tid)) {
-              const matchedBase = baseTeams.find((b) => teamsRoughlyMatch(b.name, tname));
-              teamById.set(tid, {
-                id: tid,
-                name: tname,
-                shortName: matchedBase?.shortName ?? tname,
-                record: matchedBase?.record ?? league.toUpperCase(),
-                gamesPlayed: matchedBase?.gamesPlayed ?? 15,
-                avgScored: matchedBase?.avgScored ?? defaultPpg,
-                avgAllowed: matchedBase?.avgAllowed ?? defaultPpg,
-              });
-            }
-          }
+        const parsed = parseApiSportsBasketballGames(json.response ?? []);
+        for (const m of parsed) {
+          const homeId = resolveOrRegisterTeam(m.homeTeamId, m.homeTeamName);
+          const awayId = resolveOrRegisterTeam(m.awayTeamId, m.awayTeamName);
+          matches.push({
+            ...m,
+            homeTeamId: homeId,
+            awayTeamId: awayId,
+            leagueKey: league,
+            leagueLabel: leagueName,
+            sources: ['api-sports'],
+          });
         }
       }
     } catch {
-      // Fall back to curated baseline teams cleanly
+      // Fall back to 1xBet + curated baseline teams cleanly
     }
   }
+
+  // Pull live & upcoming PBA / KBL / B.League games from 1xBet global basketball feed (free, no key needed)
+  try {
+    const oneXData = await fetchLeagueLiveData('basketball', '1xbet-all', false);
+    const oneXTeamsById = new Map(oneXData.teams.map((t) => [t.id, t]));
+    for (const m of oneXData.matches) {
+      const subLeague =
+        oneXBetBasketballEventMap.get(m.id)?.leagueName ??
+        m.leagueLabel ??
+        m.statusText.split('•')[0]?.trim() ??
+        '';
+      if (!matchesAsianBasketballLeague(league, subLeague, m.homeTeamName, m.awayTeamName)) {
+        continue;
+      }
+      const alreadyExists = matches.some(
+        (existing) =>
+          teamsRoughlyMatch(existing.homeTeamName, m.homeTeamName) &&
+          teamsRoughlyMatch(existing.awayTeamName, m.awayTeamName),
+      );
+      if (alreadyExists) continue;
+
+      const homeId = resolveOrRegisterTeam(m.homeTeamId, m.homeTeamName, oneXTeamsById.get(m.homeTeamId));
+      const awayId = resolveOrRegisterTeam(m.awayTeamId, m.awayTeamName, oneXTeamsById.get(m.awayTeamId));
+      matches.push({
+        ...m,
+        homeTeamId: homeId,
+        awayTeamId: awayId,
+        leagueKey: league,
+        leagueLabel: subLeague || leagueName,
+        sources: m.sources?.length ? m.sources : ['1xbet'],
+      });
+    }
+  } catch {
+    // 1xBet optional fallback: never break curated team selector
+  }
+
+  matches.sort((a, b) => {
+    const rank = (s: LiveMatch['state']) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+    return rank(a.state) - rank(b.state);
+  });
 
   const teams = Array.from(teamById.values()).sort((a, b) => a.name.localeCompare(b.name));
   const avgScored =
     teams.length > 0
       ? Number((teams.reduce((sum, t) => sum + t.avgScored, 0) / teams.length).toFixed(1))
-      : league === 'pba'
-        ? 98.5
-        : 80.5;
+      : defaultPpg;
 
   return {
     sport: 'basketball',
@@ -2698,6 +3394,32 @@ export interface TableTennisMatch {
   source: '1xbet' | 'preset';
 }
 
+export interface TableTennisBetSuggestion {
+  id: string;
+  matchId: string;
+  league: string;
+  player1: string;
+  player2: string;
+  state: 'live' | 'pre';
+  statusText: string;
+  setsP1: number;
+  setsP2: number;
+  currentSetP1: number;
+  currentSetP2: number;
+  bestOf: 5 | 7;
+  pickLabel: string;
+  marketGroup: 'Match Winner' | 'Points Handicap' | 'Total Points';
+  modelProb: number;
+  fairOdds: number;
+  bookOdds: number | null;
+  ev: number | null;
+  kellyPct: number;
+  verdict: 'LIVE VALUE' | 'VALUE BET' | 'STRONG LEAN';
+  summary: string;
+  p1PointProb: number;
+  directUrl?: string;
+}
+
 export interface TableTennisLiveResponse {
   updatedAt: string;
   source: '1xbet' | 'fallback';
@@ -2705,6 +3427,7 @@ export interface TableTennisLiveResponse {
   notice: string | null;
   liveCount: number;
   matches: TableTennisMatch[];
+  suggestions?: TableTennisBetSuggestion[];
 }
 
 interface OneXBetEventRaw {
@@ -2926,6 +3649,210 @@ const TABLE_TENNIS_PRESETS: TableTennisMatch[] = [
   },
 ];
 
+function inferTableTennisPointProbFromMatchOdds(
+  p1WinOdds: number | null,
+  p2WinOdds: number | null,
+  bestOf: 5 | 7,
+): number {
+  if (!p1WinOdds || !p2WinOdds || p1WinOdds <= 1.01 || p2WinOdds <= 1.01) return 0.5;
+  const nv = noVigProbabilities([p1WinOdds, p2WinOdds]);
+  const targetWin = nv[0] ?? 0.5;
+  if (!Number.isFinite(targetWin)) return 0.5;
+  const clampedTarget = Math.max(0.05, Math.min(0.95, targetWin));
+
+  let lo = 0.28;
+  let hi = 0.72;
+  for (let i = 0; i < 16; i += 1) {
+    const mid = (lo + hi) / 2;
+    const res = computeTableTennisModel({
+      p1PointProb: mid,
+      bestOf,
+      setHandicapLine: -1.5,
+      pointHandicapLine: -1.5,
+      totalPointsLine: 74.5,
+      isLive: false,
+    });
+    if (res.p1MatchWin < clampedTarget) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+export function buildTableTennisSuggestions(matches: TableTennisMatch[]): TableTennisBetSuggestion[] {
+  const out: TableTennisBetSuggestion[] = [];
+
+  for (const m of matches) {
+    const isLive = m.state === 'live';
+    const completedP1 = m.setScores.reduce((acc, s) => acc + s.p1, 0);
+    const completedP2 = m.setScores.reduce((acc, s) => acc + s.p2, 0);
+    const totalPtsPlayed = completedP1 + completedP2 + (isLive ? m.currentSetP1 + m.currentSetP2 : 0);
+    const p1PtsWon = completedP1 + (isLive ? m.currentSetP1 : 0);
+
+    // Base prior from pre-game/live no-vig match odds; shrink toward 0.5 when live odds already reflect score
+    const oddsPrior = inferTableTennisPointProbFromMatchOdds(m.odds.p1Win, m.odds.p2Win, m.bestOf);
+    const basePrior = isLive ? 0.5 * 0.55 + oddsPrior * 0.45 : oddsPrior;
+    const priorWeight = 24;
+    const p1PointProb =
+      totalPtsPlayed > 0
+        ? Math.max(0.28, Math.min(0.72, (basePrior * priorWeight + p1PtsWon) / (priorWeight + totalPtsPlayed)))
+        : basePrior;
+
+    const pointHandicapLine = m.odds.handicapLine ?? -2.5;
+    const totalPointsLine = m.odds.totalLine ?? (m.bestOf === 7 ? 98.5 : 74.5);
+
+    const model = computeTableTennisModel({
+      p1PointProb,
+      bestOf: m.bestOf,
+      setHandicapLine: -1.5,
+      pointHandicapLine,
+      totalPointsLine,
+      isLive,
+      currentP1Sets: m.setsP1,
+      currentP2Sets: m.setsP2,
+      currentSetP1Pts: m.currentSetP1,
+      currentSetP2Pts: m.currentSetP2,
+      completedPointsTotal: completedP1 + completedP2,
+      completedPointMargin: completedP1 - completedP2,
+    });
+
+    const p1HcLabel = pointHandicapLine >= 0 ? `+${pointHandicapLine}` : `${pointHandicapLine}`;
+    const p2HcVal = -pointHandicapLine;
+    const p2HcLabel = p2HcVal >= 0 ? `+${p2HcVal}` : `${p2HcVal}`;
+
+    const candidates: Array<{
+      pickLabel: string;
+      marketGroup: TableTennisBetSuggestion['marketGroup'];
+      prob: number;
+      bookOdds: number | null;
+    }> = [
+      { pickLabel: `${m.player1} W1`, marketGroup: 'Match Winner', prob: model.p1MatchWin, bookOdds: m.odds.p1Win },
+      { pickLabel: `${m.player2} W2`, marketGroup: 'Match Winner', prob: model.p2MatchWin, bookOdds: m.odds.p2Win },
+      {
+        pickLabel: `${m.player1} (${p1HcLabel} Pts)`,
+        marketGroup: 'Points Handicap',
+        prob: model.p1PointHandicapCover,
+        bookOdds: m.odds.handicapLine !== null ? m.odds.p1HandicapOdds : null,
+      },
+      {
+        pickLabel: `${m.player2} (${p2HcLabel} Pts)`,
+        marketGroup: 'Points Handicap',
+        prob: model.p2PointHandicapCover,
+        bookOdds: m.odds.handicapLine !== null ? m.odds.p2HandicapOdds : null,
+      },
+      {
+        pickLabel: `Over ${totalPointsLine} Pts`,
+        marketGroup: 'Total Points',
+        prob: model.overTotalPoints,
+        bookOdds: m.odds.totalLine !== null ? m.odds.overOdds : null,
+      },
+      {
+        pickLabel: `Under ${totalPointsLine} Pts`,
+        marketGroup: 'Total Points',
+        prob: model.underTotalPoints,
+        bookOdds: m.odds.totalLine !== null ? m.odds.underOdds : null,
+      },
+    ];
+
+    let best: {
+      pickLabel: string;
+      marketGroup: TableTennisBetSuggestion['marketGroup'];
+      prob: number;
+      bookOdds: number | null;
+      ev: number | null;
+      kellyPct: number;
+      score: number;
+    } | null = null;
+
+    for (const c of candidates) {
+      if (c.prob < 0.25 || c.prob > 0.95) continue;
+      const hasOdds = typeof c.bookOdds === 'number' && Number.isFinite(c.bookOdds) && c.bookOdds > 1.01;
+      const ev = hasOdds ? expectedValue(c.prob, c.bookOdds!) : null;
+      const kellyPct = hasOdds ? (kellyStakeFraction(c.prob, c.bookOdds!, 0.25) ?? 0) * 100 : 0;
+      const score =
+        ev !== null && ev > 0.015
+          ? 1.5 + ev * 3 + (isLive ? 0.2 : 0)
+          : ev !== null
+            ? 0.6 + ev + c.prob * 0.4 + (isLive ? 0.1 : 0)
+            : c.prob * 0.8 + (isLive ? 0.08 : 0);
+
+      if (!best || score > best.score) {
+        best = {
+          pickLabel: c.pickLabel,
+          marketGroup: c.marketGroup,
+          prob: c.prob,
+          bookOdds: hasOdds ? c.bookOdds! : null,
+          ev,
+          kellyPct: Number(kellyPct.toFixed(1)),
+          score,
+        };
+      }
+    }
+
+    if (!best) continue;
+    const verdict: TableTennisBetSuggestion['verdict'] =
+      isLive && ((best.ev !== null && best.ev > 0.02) || best.prob >= 0.65)
+        ? 'LIVE VALUE'
+        : best.ev !== null && best.ev > 0.02
+          ? 'VALUE BET'
+          : 'STRONG LEAN';
+
+    const scoreNote = isLive ? `Live Sets ${m.setsP1}–${m.setsP2} (Cur ${m.currentSetP1}–${m.currentSetP2}) • ` : `Bo${m.bestOf} • `;
+    const summary = `${scoreNote}Est. P1 pt ${(p1PointProb * 100).toFixed(1)}% • Proj ${model.expectedTotalPoints.toFixed(1)} total pts (${model.expectedPointMargin >= 0 ? '+' : ''}${model.expectedPointMargin.toFixed(1)} margin)`;
+
+    out.push({
+      id: `tt-${m.id}-${best.marketGroup.toLowerCase().replace(/\s+/g, '-')}`,
+      matchId: m.id,
+      league: m.league,
+      player1: m.player1,
+      player2: m.player2,
+      state: m.state,
+      statusText: m.statusText,
+      setsP1: m.setsP1,
+      setsP2: m.setsP2,
+      currentSetP1: m.currentSetP1,
+      currentSetP2: m.currentSetP2,
+      bestOf: m.bestOf,
+      pickLabel: best.pickLabel,
+      marketGroup: best.marketGroup,
+      modelProb: best.prob,
+      fairOdds: Number((1 / best.prob).toFixed(2)),
+      bookOdds: best.bookOdds,
+      ev: best.ev,
+      kellyPct: best.kellyPct,
+      verdict,
+      summary,
+      p1PointProb: Number(p1PointProb.toFixed(4)),
+      directUrl: m.directUrl,
+    });
+  }
+
+  out.sort((a, b) => {
+    const aPos = a.ev !== null && a.ev > 0 ? 1 : 0;
+    const bPos = b.ev !== null && b.ev > 0 ? 1 : 0;
+    if (aPos !== bPos) return bPos - aPos;
+    const aEv = a.ev ?? -1;
+    const bEv = b.ev ?? -1;
+    if (Math.abs(aEv - bEv) > 0.005) return bEv - aEv;
+    if (a.state !== b.state) return a.state === 'live' ? -1 : 1;
+    return b.modelProb - a.modelProb;
+  });
+
+  return out;
+}
+
+export async function fetchTableTennisBetSuggestions(forceRefresh = false): Promise<{
+  sport: 'table-tennis';
+  updatedAt: string;
+  picks: TableTennisBetSuggestion[];
+}> {
+  const feed = await fetchTableTennisLiveData(forceRefresh);
+  return {
+    sport: 'table-tennis',
+    updatedAt: feed.updatedAt,
+    picks: feed.suggestions ?? buildTableTennisSuggestions(feed.matches),
+  };
+}
+
 let tableTennisCache: { expiresAt: number; data: TableTennisLiveResponse } | null = null;
 
 export async function fetchTableTennisLiveData(forceRefresh = false): Promise<TableTennisLiveResponse> {
@@ -2966,13 +3893,15 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
 
       if (gotAnyOk && matches.length > 0) {
         const liveCount = matches.filter((m) => m.state === 'live').length;
+        const limited = matches.slice(0, 40);
         const data: TableTennisLiveResponse = {
           updatedAt: new Date().toISOString(),
           source: '1xbet',
           mirrorUsed: host,
           notice: null,
           liveCount,
-          matches: matches.slice(0, 40),
+          matches: limited,
+          suggestions: buildTableTennisSuggestions(limited),
         };
         tableTennisCache = { expiresAt: now + 15_000, data };
         return data;
@@ -2991,6 +3920,7 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
       'Direct 1xBet feed blocked on this network (set ONEXBET_BASE_URL or use Vercel deployment). Preset matchups loaded — enter any live score & 1xBet odds below.',
     liveCount: 0,
     matches: TABLE_TENNIS_PRESETS,
+    suggestions: buildTableTennisSuggestions(TABLE_TENNIS_PRESETS),
   };
   tableTennisCache = { expiresAt: now + 30_000, data: fallback };
   return fallback;
@@ -3202,7 +4132,7 @@ export async function fetch1xBetBasketballLeagueData(_forceRefresh = false): Pro
           headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
           signal: AbortSignal.timeout(5500),
         }),
-        fetch(`${host}/LineFeed/Get1x2_VZip?sports=3&count=100&lng=en&mode=4&country=146`, {
+        fetch(`${host}/LineFeed/Get1x2_VZip?sports=3&count=250&lng=en&mode=4&country=146`, {
           headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
           signal: AbortSignal.timeout(5500),
         }),
@@ -3286,6 +4216,26 @@ export async function fetch1xBetBasketballLeagueData(_forceRefresh = false): Pro
           });
         }
 
+        const psList = Array.isArray(ev.SC?.PS) ? ev.SC.PS : [];
+        const periodScores =
+          psList.length > 0
+            ? {
+                home: psList.map((p) => Number(p.Value?.S1 ?? 0)),
+                away: psList.map((p) => Number(p.Value?.S2 ?? 0)),
+              }
+            : undefined;
+        const quickStats: LiveMatchQuickStat[] = [];
+        for (const row of ev.SC?.ST?.[0]?.Value ?? []) {
+          const lbl = (row.N || '').trim();
+          const s1 = String(row.S1 ?? '').trim();
+          const s2 = String(row.S2 ?? '').trim();
+          if (!lbl || !s1 || !s2) continue;
+          if (/foul|3-pointer|2-pointer|free throw|rebound/i.test(lbl)) {
+            quickStats.push({ label: lbl, home: s1, away: s2 });
+          }
+          if (quickStats.length >= 4) break;
+        }
+
         matches.push({
           id,
           shortName: `${awayName} @ ${homeName}`,
@@ -3308,6 +4258,12 @@ export async function fetch1xBetBasketballLeagueData(_forceRefresh = false): Pro
                   homeSpread: odds.homeSpread,
                 }
               : null,
+          leagueKey: '1xbet-all',
+          leagueLabel: subLeague,
+          sources: ['1xbet'],
+          ...(periodScores ? { periodScores } : {}),
+          ...(quickStats.length > 0 ? { quickStats } : {}),
+          oneXBetUrl: directUrl,
         });
       }
 
@@ -3361,6 +4317,9 @@ export async function fetch1xBetBasketballLeagueData(_forceRefresh = false): Pro
       oneXBetFallbackEspnLeagueMap.set(m.id, lg);
       combinedMatches.push({
         ...m,
+        leagueKey: lg,
+        leagueLabel: d.leagueName,
+        sources: m.sources ?? ['espn'],
         statusText: `${d.leagueName} • ${m.statusText}`,
       });
     }
@@ -3647,6 +4606,26 @@ export async function fetch1xBetFootballLeagueData(_forceRefresh = false): Promi
           });
         }
 
+        const psList = Array.isArray(ev.SC?.PS) ? ev.SC.PS : [];
+        const periodScores =
+          psList.length > 0
+            ? {
+                home: psList.map((p) => Number(p.Value?.S1 ?? 0)),
+                away: psList.map((p) => Number(p.Value?.S2 ?? 0)),
+              }
+            : undefined;
+        const quickStats: LiveMatchQuickStat[] = [];
+        for (const row of ev.SC?.ST?.[0]?.Value ?? []) {
+          const lbl = (row.N || '').trim();
+          const s1 = String(row.S1 ?? '').trim();
+          const s2 = String(row.S2 ?? '').trim();
+          if (!lbl || !s1 || !s2) continue;
+          if (/possession|shot|corner|card|attack/i.test(lbl)) {
+            quickStats.push({ label: lbl, home: s1, away: s2 });
+          }
+          if (quickStats.length >= 4) break;
+        }
+
         matches.push({
           id,
           shortName: `${homeName} vs ${awayName}`,
@@ -3669,6 +4648,12 @@ export async function fetch1xBetFootballLeagueData(_forceRefresh = false): Promi
                   homeSpread: odds.homeSpread,
                 }
               : null,
+          leagueKey: '1xbet-all',
+          leagueLabel: subLeague,
+          sources: ['1xbet'],
+          ...(periodScores ? { periodScores } : {}),
+          ...(quickStats.length > 0 ? { quickStats } : {}),
+          oneXBetUrl: directUrl,
         });
       }
 
@@ -3729,6 +4714,9 @@ export async function fetch1xBetFootballLeagueData(_forceRefresh = false): Promi
       oneXBetFootballFallbackEspnLeagueMap.set(m.id, lg);
       combinedMatches.push({
         ...m,
+        leagueKey: lg,
+        leagueLabel: d.leagueName,
+        sources: m.sources ?? ['espn'],
         statusText: `${d.leagueName} • ${m.statusText}`,
       });
     }

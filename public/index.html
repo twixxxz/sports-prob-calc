@@ -181,8 +181,22 @@
           </div>
           <div id="fb-global-search-results" class="global-search-results hidden"></div>
           <div id="fb-live-matches-wrap" class="live-matches-wrap">
-            <span class="section-label inline-label">Live &amp; Today's Matches (click to load):</span>
-            <div id="fb-live-matches" class="match-strip"></div>
+            <div class="live-board-toolbar">
+              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Games (click a card to load):</span>
+              <div class="live-board-controls">
+                <div class="mode-toggle" role="group" aria-label="Football live filter">
+                  <button id="fb-matches-filter-all" class="chip active" type="button" aria-pressed="true">All</button>
+                  <button id="fb-matches-filter-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+                </div>
+                <div class="mode-toggle" role="group" aria-label="Football live layout">
+                  <button id="fb-matches-view-cards" class="chip active" type="button" aria-pressed="true">Large Cards</button>
+                  <button id="fb-matches-view-pills" class="chip" type="button" aria-pressed="false">Compact Pills</button>
+                </div>
+                <button id="fb-merge-live-games" class="btn ghost small" type="button" title="Merge ESPN + 1xBet Global via /api/live-games">Merge Multi-Source</button>
+                <button id="fb-board-auto-refresh" class="btn ghost small" type="button">Auto 30s: OFF</button>
+              </div>
+            </div>
+            <div id="fb-live-matches" class="live-game-board"></div>
           </div>
           <p id="fb-live-error" class="error-msg hidden" role="alert"></p>
         </div>
@@ -457,11 +471,23 @@
             </label>
           </div>
           <div id="bb-live-matches-wrap" class="live-matches-wrap">
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
-              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Matches (click to load):</span>
-              <button id="bb-swap-teams" class="btn ghost small" type="button">Swap Home / Away</button>
+            <div class="live-board-toolbar">
+              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Games (click a card to load):</span>
+              <div class="live-board-controls">
+                <div class="mode-toggle" role="group" aria-label="Basketball live filter">
+                  <button id="bb-matches-filter-all" class="chip active" type="button" aria-pressed="true">All</button>
+                  <button id="bb-matches-filter-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+                </div>
+                <div class="mode-toggle" role="group" aria-label="Basketball live layout">
+                  <button id="bb-matches-view-cards" class="chip active" type="button" aria-pressed="true">Large Cards</button>
+                  <button id="bb-matches-view-pills" class="chip" type="button" aria-pressed="false">Compact Pills</button>
+                </div>
+                <button id="bb-merge-live-games" class="btn ghost small" type="button" title="Merge ESPN + 1xBet Global + NBA Live CDN via /api/live-games">Merge Multi-Source</button>
+                <button id="bb-board-auto-refresh" class="btn ghost small" type="button">Auto 30s: OFF</button>
+                <button id="bb-swap-teams" class="btn ghost small" type="button">Swap Home / Away</button>
+              </div>
             </div>
-            <div id="bb-live-matches" class="match-strip"></div>
+            <div id="bb-live-matches" class="live-game-board"></div>
           </div>
           <p id="bb-live-error" class="error-msg hidden" role="alert"></p>
         </div>
@@ -1081,6 +1107,29 @@
 
       <!-- TABLE TENNIS PANEL (1XBET API + EXACT 11-PT WIN-BY-2 DP) -->
       <section id="panel-table-tennis" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-table-tennis">
+        <!-- TOP LIVE & UPCOMING TABLE TENNIS +EV PICKS -->
+        <div class="card picks-board-card">
+          <div class="card-header">
+            <div>
+              <h2>Top Live &amp; Upcoming Table Tennis +EV Picks</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Auto-scanned across 1xBet TT Cup, Czech Liga Pro, Setka Cup &amp; WTT — Match Winner, Points Handicap &amp; Totals EV</p>
+            </div>
+            <div class="live-toolbar">
+              <div class="mode-toggle" role="group" aria-label="Table Tennis EV picks filter">
+                <button id="tt-picks-all" class="chip active" type="button" aria-pressed="true">All</button>
+                <button id="tt-picks-live" class="chip" type="button" aria-pressed="false">Live Now</button>
+                <button id="tt-picks-upcoming" class="chip" type="button" aria-pressed="false">Upcoming</button>
+                <button id="tt-picks-ev" class="chip" type="button" aria-pressed="false">+EV Only</button>
+              </div>
+              <span id="tt-picks-status" class="badge">Scanning Table Tennis EV...</span>
+              <button id="tt-picks-refresh" class="btn ghost small" type="button">Refresh EV</button>
+            </div>
+          </div>
+          <div id="tt-picks-list" class="picks-grid">
+            <span class="match-empty">Scanning live &amp; upcoming Table Tennis matches for +EV edges...</span>
+          </div>
+        </div>
+
         <div class="card live-selector-card">
           <div class="card-header">
             <div>

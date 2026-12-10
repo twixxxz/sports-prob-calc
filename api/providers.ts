@@ -7,6 +7,8 @@ export default function handler(_req: IncomingMessage, res: ServerResponse): voi
   res.end(
     JSON.stringify({
       espn: { active: true, tier: 'free-no-key' },
+      oneXBetGlobal: { active: true, tier: 'free-no-key' },
+      nbaCdn: { active: true, tier: 'free-no-key' },
       oneXBetTableTennis: { active: true, tier: 'free-no-key' },
       apiSports: { active: Boolean(process.env.API_SPORTS_KEY?.trim()), tier: 'free-100/day' },
       oddsApi: { active: Boolean(process.env.ODDS_API_KEY?.trim()), tier: 'free-500/mo' },

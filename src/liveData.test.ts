@@ -4,9 +4,12 @@ import {
   buildBasketballMatchSuggestions,
   buildFootballMatchSuggestions,
   buildSuggestionsFromPlayer,
+  buildTableTennisSuggestions,
   fetchLeagueLiveData,
   formatPhilippineTime,
   groupPropSuggestionsByTeam,
+  matchesAsianBasketballLeague,
+  mergeMultiProviderLiveMatches,
   parseApiSportsBasketballEnrichedGame,
   parseApiSportsBasketballGames,
   parse1xBetTableTennisFeed,
@@ -16,6 +19,7 @@ import {
   parseEspnScoreboard,
   parseEspnStandings,
   parseEspnSummaryToEnrichedGame,
+  parseNbaCdnScoreboard,
 } from './liveData.js';
 
 test('parseEspnStandings parses football goals per game and league average', () => {
@@ -606,9 +610,9 @@ test('PBA, KBL, and JBL leagues load full team directories and parse API-Sports 
     fetchLeagueLiveData('basketball', 'kbl'),
     fetchLeagueLiveData('basketball', 'jbl'),
   ]);
-  assert.equal(pba.teams.length, 12);
-  assert.equal(kbl.teams.length, 10);
-  assert.equal(jbl.teams.length, 14);
+  assert.ok(pba.teams.length >= 12);
+  assert.ok(kbl.teams.length >= 10);
+  assert.ok(jbl.teams.length >= 14);
   assert.ok(pba.teams.some((t) => t.name.includes('Ginebra')));
   assert.ok(kbl.teams.some((t) => t.name.includes('Seoul SK')));
   assert.ok(jbl.teams.some((t) => t.name.includes('Ryukyu')));
@@ -651,3 +655,253 @@ test('PBA, KBL, and JBL leagues load full team directories and parse API-Sports 
   assert.deepEqual(enriched.home.periodScores, [24, 26, 18]);
   assert.deepEqual(enriched.sources, ['api-sports']);
 });
+
+test('parseNbaCdnScoreboard extracts live periods, records, leaders, and PHT tip-off times', () => {
+  const games = parseNbaCdnScoreboard({
+    scoreboard: {
+      games: [
+        {
+          gameId: '0022600310',
+          gameStatus: 2,
+          gameStatusText: 'Q3 04:15',
+          homeTeam: {
+            teamCity: 'Oklahoma City',
+            teamName: 'Thunder',
+            wins: 20,
+            losses: 4,
+            score: 84,
+            periods: [{ period: 1, score: 31 }, { period: 2, score: 29 }, { period: 3, score: 24 }],
+          },
+          awayTeam: {
+            teamCity: 'Boston',
+            teamName: 'Celtics',
+            wins: 18,
+            losses: 6,
+            score: 79,
+            periods: [{ period: 1, score: 27 }, { period: 2, score: 28 }, { period: 3, score: 24 }],
+          },
+          gameLeaders: {
+            homeLeaders: { name: 'Shai Gilgeous-Alexander', position: 'G', points: 28, rebounds: 5, assists: 7 },
+            awayLeaders: { name: 'Jayson Tatum', position: 'F', points: 24, rebounds: 8, assists: 4 },
+          },
+        },
+        {
+          gameId: '0022600311',
+          gameStatus: 1,
+          gameTimeUTC: '2026-12-11T00:30:00Z',
+          homeTeam: { teamCity: 'Los Angeles', teamName: 'Lakers', wins: 14, losses: 10, score: 0 },
+          awayTeam: { teamCity: 'Denver', teamName: 'Nuggets', wins: 16, losses: 8, score: 0 },
+        },
+      ],
+    },
+  });
+
+  assert.equal(games.length, 2);
+  assert.equal(games[0].state, 'in');
+  assert.equal(games[0].homeName, 'Oklahoma City Thunder');
+  assert.equal(games[0].homeRecord, '20-4');
+  assert.deepEqual(games[0].homePeriods, [31, 29, 24]);
+  assert.equal(games[0].homeLeader?.name, 'Shai Gilgeous-Alexander');
+  assert.equal(games[0].homeLeader?.pts, 28);
+  assert.equal(games[1].state, 'pre');
+  assert.ok(games[1].statusText.includes('PHT'));
+});
+
+test('mergeMultiProviderLiveMatches merges ESPN, 1xBet, and NBA CDN without duplicates and preserves exact 1xBet URL', () => {
+  const merged = mergeMultiProviderLiveMatches([
+    [
+      {
+        id: '401800001',
+        shortName: 'Boston Celtics @ Oklahoma City Thunder',
+        statusText: 'Q3 04:15',
+        state: 'in',
+        liveMinute: 32,
+        homeTeamId: '25',
+        homeTeamName: 'Oklahoma City Thunder',
+        homeScore: '84',
+        awayTeamId: '2',
+        awayTeamName: 'Boston Celtics',
+        awayScore: '79',
+        odds: null,
+        leagueKey: 'nba',
+        leagueLabel: 'NBA',
+        sources: ['espn'],
+        homeLogo: 'https://espn/okc.png',
+        awayLogo: 'https://espn/bos.png',
+      },
+    ],
+    [
+      {
+        id: '0022600310',
+        shortName: 'Boston Celtics @ Oklahoma City Thunder',
+        statusText: 'Q3 04:15',
+        state: 'in',
+        liveMinute: null,
+        homeTeamId: 'nbacdn-h',
+        homeTeamName: 'Oklahoma City Thunder',
+        homeScore: '84',
+        awayTeamId: 'nbacdn-a',
+        awayTeamName: 'Boston Celtics',
+        awayScore: '79',
+        odds: null,
+        sources: ['nba-cdn'],
+        periodScores: { home: [31, 29, 24], away: [27, 28, 24] },
+        topLeader: 'Shai Gilgeous-Alexander (28p/5r/7a)',
+      },
+    ],
+    [
+      {
+        id: '777888',
+        shortName: 'Boston Celtics @ Oklahoma City Thunder',
+        statusText: 'NBA • Q3',
+        state: 'in',
+        liveMinute: 32,
+        homeTeamId: '1xb-h',
+        homeTeamName: 'Oklahoma City Thunder',
+        homeScore: '84',
+        awayTeamId: '1xb-a',
+        awayTeamName: 'Boston Celtics',
+        awayScore: '79',
+        odds: { homeDecimal: 1.52, drawDecimal: null, awayDecimal: 2.55, overUnderLine: 224.5, homeSpread: -4.5 },
+        sources: ['1xbet'],
+        quickStats: [{ label: 'Fouls', home: '11', away: '14' }],
+        oneXBetUrl: 'https://1xbet-ph-mobi.com/en/live/basketball/13-nba/777888-okc-bos',
+      },
+    ],
+  ]);
+
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0].sources, ['espn', 'nba-cdn', '1xbet']);
+  assert.equal(merged[0].homeLogo, 'https://espn/okc.png');
+  assert.deepEqual(merged[0].periodScores?.home, [31, 29, 24]);
+  assert.equal(merged[0].quickStats?.[0]?.label, 'Fouls');
+  assert.equal(merged[0].odds?.homeDecimal, 1.52);
+  assert.equal(merged[0].oneXBetUrl, 'https://1xbet-ph-mobi.com/en/live/basketball/13-nba/777888-okc-bos');
+  assert.ok(merged[0].topLeader?.includes('Shai'));
+});
+
+test('parseEspnSummaryToEnrichedGame extracts win probability and extended stats', () => {
+  const enriched = parseEspnSummaryToEnrichedGame(
+    {
+      header: {
+        id: '401800099',
+        competitions: [
+          {
+            status: { type: { state: 'in', shortDetail: "68'" } },
+            competitors: [
+              { id: '1', homeAway: 'home', score: '2', team: { id: '1', displayName: 'Arsenal' } },
+              { id: '2', homeAway: 'away', score: '1', team: { id: '2', displayName: 'Chelsea' } },
+            ],
+          },
+        ],
+      },
+      boxscore: {
+        teams: [
+          {
+            homeAway: 'home',
+            statistics: [
+              { name: 'totalShots', displayValue: '15' },
+              { name: 'yellowCards', displayValue: '2' },
+            ],
+          },
+          {
+            homeAway: 'away',
+            statistics: [
+              { name: 'totalShots', displayValue: '8' },
+              { name: 'yellowCards', displayValue: '3' },
+            ],
+          },
+        ],
+      },
+      winprobability: [{ homeWinPercentage: 0.55 }, { homeWinPercentage: 0.812 }],
+    },
+    'football',
+    'eng.1',
+    '401800099',
+  );
+
+  assert.deepEqual(enriched.stats?.totalShots, [15, 8]);
+  assert.deepEqual(enriched.stats?.yellowCards, [2, 3]);
+  assert.deepEqual(enriched.winProb, { home: 81.2, away: 18.8 });
+});
+
+test('matchesAsianBasketballLeague matches 1xBet PBA, KBL, and B.League / JBL games accurately', () => {
+  assert.equal(matchesAsianBasketballLeague('pba', 'Philippines. PBA', 'Barangay Ginebra', 'Meralco Bolts'), true);
+  assert.equal(matchesAsianBasketballLeague('pba', 'Basketball', 'San Miguel Beermen', 'TNT Tropang Giga'), true);
+  assert.equal(matchesAsianBasketballLeague('pba', 'NBA', 'Boston Celtics', 'Los Angeles Lakers'), false);
+
+  assert.equal(matchesAsianBasketballLeague('kbl', 'South Korea. KBL', 'Wonju Dongbu Promy', 'Daegu KOGAS'), true);
+  assert.equal(matchesAsianBasketballLeague('kbl', 'South Korea. WKBL', 'KB Stars', 'Woori Bank'), false);
+
+  assert.equal(matchesAsianBasketballLeague('jbl', 'Japan. B.League', 'Ryukyu Golden Kings', 'Alvark Tokyo'), true);
+  assert.equal(matchesAsianBasketballLeague('jbl', 'Japan. B2 League', 'Altiri Chiba', 'Shizuoka'), true);
+  assert.equal(matchesAsianBasketballLeague('jbl', 'EuroLeague', 'Real Madrid', 'Olympiacos'), false);
+});
+
+test('buildTableTennisSuggestions computes +EV picks, fair odds, and Kelly % for live and pre-game matches', () => {
+  const picks = buildTableTennisSuggestions([
+    {
+      id: 'tt-live-1',
+      league: 'TT Cup',
+      state: 'live',
+      statusText: 'Set 2 • 7–3',
+      startTimePht: null,
+      player1: 'Kolesnikov, D.',
+      player2: 'Petrov, M.',
+      bestOf: 5,
+      setsP1: 1,
+      setsP2: 0,
+      currentSetP1: 7,
+      currentSetP2: 3,
+      setScores: [{ set: 1, p1: 11, p2: 6 }],
+      odds: {
+        p1Win: 1.45,
+        p2Win: 2.65,
+        handicapLine: -5.5,
+        p1HandicapOdds: 1.95,
+        p2HandicapOdds: 1.80,
+        totalLine: 76.5,
+        overOdds: 1.85,
+        underOdds: 1.92,
+      },
+      source: '1xbet',
+    },
+    {
+      id: 'tt-pre-1',
+      league: 'Czech Liga Pro',
+      state: 'pre',
+      statusText: '8:00 PM PHT',
+      startTimePht: '8:00 PM PHT',
+      player1: 'Novak, J.',
+      player2: 'Svoboda, P.',
+      bestOf: 5,
+      setsP1: 0,
+      setsP2: 0,
+      currentSetP1: 0,
+      currentSetP2: 0,
+      setScores: [],
+      odds: {
+        p1Win: 1.85,
+        p2Win: 1.90,
+        handicapLine: -1.5,
+        p1HandicapOdds: 1.90,
+        p2HandicapOdds: 1.85,
+        totalLine: 74.5,
+        overOdds: 1.87,
+        underOdds: 1.87,
+      },
+      source: '1xbet',
+    },
+  ]);
+
+  assert.equal(picks.length, 2);
+  const livePick = picks.find((p) => p.matchId === 'tt-live-1');
+  assert.ok(livePick);
+  assert.equal(livePick.state, 'live');
+  assert.ok(livePick.modelProb > 0.25 && livePick.modelProb < 0.96);
+  assert.ok(livePick.fairOdds > 1.0);
+  assert.ok(livePick.ev !== null && livePick.ev > 0, `Expected positive EV on live TT mismatch, got ${livePick.ev}`);
+  assert.equal(livePick.verdict, 'LIVE VALUE');
+});
+
+

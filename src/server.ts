@@ -4,12 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_LEAGUES,
+  fetchAggregatedLiveGames,
   fetchEnrichedLiveGame,
   fetchLeagueLiveData,
   fetchNbaPlayerStats,
   fetchNbaPropSuggestions,
   fetchNbaRoster,
   fetchSportBetSuggestions,
+  fetchTableTennisBetSuggestions,
   fetchTableTennisLiveData,
   groupPropSuggestionsByTeam,
   searchAllFootballTeams,
@@ -40,11 +42,15 @@ function resolveSafePath(baseDir: string, reqPath: string): string | null {
   return fullPath;
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
+function sendJson(res: http.ServerResponse, status: number, body: unknown, cacheHeader?: string): void {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
-  });
+  };
+  if (cacheHeader) {
+    headers['Cache-Control'] = cacheHeader;
+  }
+  res.writeHead(status, headers);
   res.end(JSON.stringify(body));
 }
 
@@ -60,11 +66,39 @@ const server = http.createServer(async (req, res) => {
   if (urlPath === '/api/providers') {
     sendJson(res, 200, {
       espn: { active: true, tier: 'free-no-key' },
+      oneXBetGlobal: { active: true, tier: 'free-no-key' },
+      nbaCdn: { active: true, tier: 'free-no-key' },
       oneXBetTableTennis: { active: true, tier: 'free-no-key' },
       apiSports: { active: Boolean(process.env.API_SPORTS_KEY?.trim()), tier: 'free-100/day' },
       oddsApi: { active: Boolean(process.env.ODDS_API_KEY?.trim()), tier: 'free-500/mo' },
       sportApi: { active: Boolean(process.env.SPORTAPI_KEY?.trim()), tier: 'free-1000/day' },
     });
+    return;
+  }
+
+  if (urlPath === '/api/live-games') {
+    const sport = parsedUrl.searchParams.get('sport') as SportKey | null;
+    const league = parsedUrl.searchParams.get('league') ?? undefined;
+    const liveOnly = parsedUrl.searchParams.get('liveOnly') === '1';
+    const refresh = parsedUrl.searchParams.get('refresh') === '1';
+
+    if (!sport || (sport !== 'football' && sport !== 'basketball')) {
+      sendJson(res, 400, { error: 'Invalid sport parameter. Use football or basketball.' });
+      return;
+    }
+    if (league && league !== 'all' && !(league in ALLOWED_LEAGUES[sport])) {
+      sendJson(res, 400, { error: 'Invalid league parameter.' });
+      return;
+    }
+
+    try {
+      const data = await fetchAggregatedLiveGames(sport, league, liveOnly, refresh);
+      const cacheHeader = refresh ? 'no-store' : 'public, s-maxage=15, stale-while-revalidate=30';
+      sendJson(res, 200, data, cacheHeader);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch aggregated live games.';
+      sendJson(res, 502, { error: message });
+    }
     return;
   }
 
@@ -97,7 +131,8 @@ const server = http.createServer(async (req, res) => {
 
     try {
       const data = await fetchEnrichedLiveGame(sport, league, eventId, refresh);
-      sendJson(res, 200, data);
+      const cacheHeader = refresh ? 'no-store' : 'public, s-maxage=15, stale-while-revalidate=30';
+      sendJson(res, 200, data, cacheHeader);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch enriched live game data.';
       sendJson(res, 502, { error: message });
@@ -126,14 +161,24 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (urlPath === '/api/suggestions') {
-    const sport = parsedUrl.searchParams.get('sport') as SportKey | null;
+    const sport = parsedUrl.searchParams.get('sport');
     const refresh = parsedUrl.searchParams.get('refresh') === '1';
+    if (sport === 'table-tennis') {
+      try {
+        const result = await fetchTableTennisBetSuggestions(refresh);
+        sendJson(res, 200, result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to generate Table Tennis EV suggestions.';
+        sendJson(res, 502, { error: message });
+      }
+      return;
+    }
     if (sport !== 'football' && sport !== 'basketball') {
-      sendJson(res, 400, { error: 'Invalid sport parameter. Use football or basketball.' });
+      sendJson(res, 400, { error: 'Invalid sport parameter. Use football, basketball, or table-tennis.' });
       return;
     }
     try {
-      const result = await fetchSportBetSuggestions(sport, refresh);
+      const result = await fetchSportBetSuggestions(sport as SportKey, refresh);
       sendJson(res, 200, result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to generate bet suggestions.';

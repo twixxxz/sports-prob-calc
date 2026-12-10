@@ -26,6 +26,7 @@ import type {
   EnrichedLiveGame,
   GlobalFootballTeamResult,
   LeagueLiveResponse,
+  LiveGamesAggregatedResponse,
   LiveMatch,
   LiveTeamStats,
   NbaPlayerGameLogEntry,
@@ -36,6 +37,7 @@ import type {
   NbaTeamPropGroup,
   SportBetSuggestion,
   SportKey,
+  TableTennisBetSuggestion,
   TableTennisLiveResponse,
   TableTennisMatch,
 } from './liveData.js';
@@ -66,6 +68,7 @@ let ttAutoRefreshTimer: number | null = null;
 let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
+let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
 const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
 let ttBuilderLegs: BetBuilderLeg[] = [];
 let lastTtSnapshot: {
@@ -100,6 +103,30 @@ let globalSearchTimer: number | null = null;
 const liveState: Record<SportKey, { data: LeagueLiveResponse | null; selectedMatchId: string | null }> = {
   football: { data: null, selectedMatchId: null },
   basketball: { data: null, selectedMatchId: null },
+};
+
+type LiveBoardViewMode = 'cards' | 'pills';
+type LiveBoardFilterMode = 'all' | 'live';
+const liveBoardState: Record<
+  SportKey,
+  {
+    view: LiveBoardViewMode;
+    filter: LiveBoardFilterMode;
+    mergedMatches: LiveMatch[] | null;
+    autoTimer: number | null;
+  }
+> = {
+  football: { view: 'cards', filter: 'all', mergedMatches: null, autoTimer: null },
+  basketball: { view: 'cards', filter: 'all', mergedMatches: null, autoTimer: null },
+};
+
+const enrichedAutoTimer: Record<SportKey, number | null> = {
+  football: null,
+  basketball: null,
+};
+const enrichedActiveSelection: Record<SportKey, { league: string; eventId: string } | null> = {
+  football: null,
+  basketball: null,
 };
 
 type PicksFilterMode = 'all' | 'live' | 'upcoming' | 'ev';
@@ -305,69 +332,312 @@ function applyTeamFilter(sport: SportKey): void {
   populateTeamSelect(getSelect(`${prefix}-away-team`), data.teams, 'Select Away Team...', unit, query);
 }
 
+function formatSourceBadgeLabel(src: string): string {
+  switch (src) {
+    case '1xbet':
+      return '1xBet';
+    case 'nba-cdn':
+      return 'NBA CDN';
+    case 'api-sports':
+      return 'API-Sports';
+    case 'odds-api':
+      return 'Odds API';
+    case 'sportapi':
+      return 'SportAPI';
+    default:
+      return 'ESPN';
+  }
+}
+
+function selectLiveMatch(sport: SportKey, m: LiveMatch, allMatches: LiveMatch[], scrollToCenter = false): void {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const targetLeague = m.leagueKey || getSelect(`${prefix}-league`).value;
+  liveState[sport].selectedMatchId = m.id;
+  const homeSel = getSelect(`${prefix}-home-team`);
+  const awaySel = getSelect(`${prefix}-away-team`);
+  if (Array.from(homeSel.options).some((o) => o.value === m.homeTeamId)) {
+    homeSel.value = m.homeTeamId;
+  }
+  if (Array.from(awaySel.options).some((o) => o.value === m.awayTeamId)) {
+    awaySel.value = m.awayTeamId;
+  }
+  if (sport === 'football') {
+    selectedFootballMatch = m;
+    if (m.odds?.homeDecimal) getInput('fb-odds-1').value = m.odds.homeDecimal.toFixed(2);
+    if (m.odds?.drawDecimal) getInput('fb-odds-x').value = m.odds.drawDecimal.toFixed(2);
+    if (m.odds?.awayDecimal) getInput('fb-odds-2').value = m.odds.awayDecimal.toFixed(2);
+    applyFootballTeams(m.homeTeamId, m.awayTeamId);
+  } else {
+    if (m.odds?.overUnderLine) getInput('bb-total-line').value = String(m.odds.overUnderLine);
+    if (m.odds?.homeSpread !== null && m.odds?.homeSpread !== undefined) {
+      getInput('bb-spread-line').value = String(m.odds.homeSpread);
+    }
+    syncBasketballLiveMatch(m, targetLeague);
+    applyBasketballTeams(m.homeTeamId, m.awayTeamId);
+  }
+  renderMatchStrip(sport, allMatches);
+  void loadEnrichedLiveGame(sport, targetLeague, m.id);
+  if (scrollToCenter) {
+    getEl(`${prefix}-enriched-game-card`).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
 function renderMatchStrip(sport: SportKey, matches: LiveMatch[]): void {
   const prefix = sport === 'football' ? 'fb' : 'bb';
   const container = getEl(`${prefix}-live-matches`);
+  const board = liveBoardState[sport];
   container.innerHTML = '';
+  container.className = board.view === 'pills' ? 'live-game-board compact-pills' : 'live-game-board';
 
-  if (matches.length === 0) {
+  const liveCount = matches.filter((m) => m.state === 'in').length;
+  const liveFilterBtn = document.getElementById(`${prefix}-matches-filter-live`);
+  if (liveFilterBtn) {
+    liveFilterBtn.textContent = `Live Now (${liveCount})`;
+  }
+
+  const filtered = board.filter === 'live' ? matches.filter((m) => m.state === 'in') : matches;
+
+  if (filtered.length === 0) {
     const empty = document.createElement('span');
     empty.className = 'match-empty';
-    empty.textContent = 'No scheduled or live matches right now — pick any two teams above.';
+    empty.textContent =
+      board.filter === 'live'
+        ? 'No live games right now in this view — switch to "All" or click "Merge Multi-Source".'
+        : 'No scheduled or live matches right now — pick any two teams above.';
     container.appendChild(empty);
     return;
   }
 
-  for (const m of matches.slice(0, 12)) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'match-pill';
-    if (liveState[sport].selectedMatchId === m.id) {
-      btn.classList.add('active');
+  if (board.view === 'pills') {
+    for (const m of filtered.slice(0, 24)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'match-pill';
+      if (liveState[sport].selectedMatchId === m.id) {
+        btn.classList.add('active');
+      }
+
+      const scorePart =
+        sport === 'football'
+          ? m.state === 'pre'
+            ? `${m.homeTeamName} vs ${m.awayTeamName}`
+            : `${m.homeTeamName} ${m.homeScore} – ${m.awayScore} ${m.awayTeamName}`
+          : m.state === 'pre'
+            ? `${m.awayTeamName} @ ${m.homeTeamName}`
+            : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
+      const stateClass = m.state === 'in' ? 'match-state live' : 'match-state';
+      const stateLabel = m.state === 'in' ? `LIVE • ${m.statusText}` : m.statusText;
+
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = scorePart;
+
+      const stateSpan = document.createElement('span');
+      stateSpan.className = stateClass;
+      stateSpan.textContent = stateLabel;
+
+      btn.appendChild(labelSpan);
+      btn.appendChild(stateSpan);
+      btn.addEventListener('click', () => selectLiveMatch(sport, m, matches, false));
+      container.appendChild(btn);
+    }
+    return;
+  }
+
+  // Larger Live Game Cards view
+  const isNcaaMenLeague = (lg: string | undefined): boolean => lg === 'mens-college-basketball';
+  for (const m of filtered.slice(0, 18)) {
+    const card = document.createElement('article');
+    card.className = `live-game-card${m.state === 'in' ? ' is-live' : ''}${liveState[sport].selectedMatchId === m.id ? ' active' : ''}`;
+
+    const statusBadgeClass = m.state === 'in' ? 'live' : '';
+    const statusBadgeLabel = m.state === 'in' ? 'LIVE' : m.state === 'post' ? 'FINAL' : 'UPCOMING';
+    const sources = m.sources && m.sources.length > 0 ? m.sources : ['espn'];
+    const sourcesHtml = sources
+      .map(
+        (src) =>
+          `<span class="live-source-tag src-${escEnrichedHtml(src)}">${escEnrichedHtml(formatSourceBadgeLabel(src))}</span>`,
+      )
+      .join('');
+
+    const leagueName = m.leagueLabel || liveState[sport].data?.leagueName || getSelect(`${prefix}-league`).value.toUpperCase();
+    const cleanClock =
+      m.leagueLabel && m.statusText.startsWith(`${m.leagueLabel} • `)
+        ? m.statusText.slice(m.leagueLabel.length + 3)
+        : m.statusText.includes(' • ')
+          ? m.statusText.split(' • ').slice(-1)[0]
+          : m.statusText;
+    const scoreDisplay = m.state === 'pre' ? 'vs' : `${m.homeScore || '0'} – ${m.awayScore || '0'}`;
+    const homeLogoHtml = m.homeLogo
+      ? `<img class="live-card-logo" src="${escEnrichedHtml(m.homeLogo)}" alt="" loading="lazy" />`
+      : '';
+    const awayLogoHtml = m.awayLogo
+      ? `<img class="live-card-logo" src="${escEnrichedHtml(m.awayLogo)}" alt="" loading="lazy" />`
+      : '';
+
+    let periodsHtml = '';
+    if (m.periodScores && (m.periodScores.home.length > 0 || m.periodScores.away.length > 0)) {
+      const count = Math.max(m.periodScores.home.length, m.periodScores.away.length);
+      const chips: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const lbl =
+          sport === 'football' || isNcaaMenLeague(m.leagueKey)
+            ? i < 2
+              ? `${i + 1}H`
+              : `OT${i - 1}`
+            : i < 4
+              ? `Q${i + 1}`
+              : `OT${i - 3}`;
+        chips.push(`<span class="live-card-period-chip">${lbl} ${m.periodScores.home[i] ?? 0}–${m.periodScores.away[i] ?? 0}</span>`);
+      }
+      periodsHtml = `<div class="live-card-periods">${chips.join('')}</div>`;
     }
 
-    const scorePart =
-      sport === 'football'
-        ? m.state === 'pre'
-          ? `${m.homeTeamName} vs ${m.awayTeamName}`
-          : `${m.homeTeamName} ${m.homeScore} – ${m.awayScore} ${m.awayTeamName}`
-        : m.state === 'pre'
-          ? `${m.awayTeamName} @ ${m.homeTeamName}`
-          : `${m.awayTeamName} ${m.awayScore} – ${m.homeScore} ${m.homeTeamName}`;
-    const stateClass = m.state === 'in' ? 'match-state live' : 'match-state';
-    const stateLabel = m.state === 'in' ? `LIVE • ${m.statusText}` : m.statusText;
+    let quickStatsHtml = '';
+    if (m.quickStats && m.quickStats.length > 0) {
+      quickStatsHtml = `<div class="live-card-stats">${m.quickStats
+        .slice(0, 4)
+        .map(
+          (qs) =>
+            `<span class="live-card-stat-chip">${escEnrichedHtml(qs.label)}: <strong>${escEnrichedHtml(qs.home)}–${escEnrichedHtml(qs.away)}</strong></span>`,
+        )
+        .join('')}</div>`;
+    }
 
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = scorePart;
+    const leaderHtml = m.topLeader
+      ? `<div class="live-card-leader">★ ${escEnrichedHtml(m.topLeader)}</div>`
+      : '';
 
-    const stateSpan = document.createElement('span');
-    stateSpan.className = stateClass;
-    stateSpan.textContent = stateLabel;
-
-    btn.appendChild(labelSpan);
-    btn.appendChild(stateSpan);
-
-    btn.addEventListener('click', () => {
-      liveState[sport].selectedMatchId = m.id;
-      const homeSel = getSelect(`${prefix}-home-team`);
-      const awaySel = getSelect(`${prefix}-away-team`);
-      homeSel.value = m.homeTeamId;
-      awaySel.value = m.awayTeamId;
-      if (sport === 'football') {
-        selectedFootballMatch = m;
-        if (m.odds?.homeDecimal) getInput('fb-odds-1').value = m.odds.homeDecimal.toFixed(2);
-        if (m.odds?.drawDecimal) getInput('fb-odds-x').value = m.odds.drawDecimal.toFixed(2);
-        if (m.odds?.awayDecimal) getInput('fb-odds-2').value = m.odds.awayDecimal.toFixed(2);
-        applyFootballTeams(m.homeTeamId, m.awayTeamId);
-      } else {
-        syncBasketballLiveMatch(m, getSelect('bb-league').value);
-        applyBasketballTeams(m.homeTeamId, m.awayTeamId);
+    let oddsHtml = '';
+    if (m.odds) {
+      const oddPills: string[] = [];
+      if (m.odds.homeDecimal) oddPills.push(`<span class="live-card-odd-pill">1<strong>${m.odds.homeDecimal.toFixed(2)}</strong></span>`);
+      if (m.odds.drawDecimal) oddPills.push(`<span class="live-card-odd-pill">X<strong>${m.odds.drawDecimal.toFixed(2)}</strong></span>`);
+      if (m.odds.awayDecimal) oddPills.push(`<span class="live-card-odd-pill">2<strong>${m.odds.awayDecimal.toFixed(2)}</strong></span>`);
+      if (m.odds.homeSpread !== null && m.odds.homeSpread !== undefined) {
+        const sign = m.odds.homeSpread > 0 ? '+' : '';
+        oddPills.push(`<span class="live-card-odd-pill">HC<strong>${sign}${m.odds.homeSpread}</strong></span>`);
       }
-      renderMatchStrip(sport, matches);
-      void loadEnrichedLiveGame(sport, getSelect(`${prefix}-league`).value, m.id);
+      if (m.odds.overUnderLine) {
+        oddPills.push(`<span class="live-card-odd-pill">O/U<strong>${m.odds.overUnderLine}</strong></span>`);
+      }
+      if (oddPills.length > 0) {
+        oddsHtml = `<div class="live-card-odds">${oddPills.join('')}</div>`;
+      }
+    }
+
+    const oneXBetBtnHtml = m.oneXBetUrl
+      ? `<a class="btn ghost small" href="${escEnrichedHtml(m.oneXBetUrl)}" target="_blank" rel="noopener noreferrer" data-action="1xbet">1xBet Live ↗</a>`
+      : '';
+
+    card.innerHTML = `
+      <div class="live-card-top">
+        <div class="live-card-top-left">
+          <span class="enriched-status-pill ${statusBadgeClass}">${statusBadgeLabel}</span>
+          <span class="live-card-league" title="${escEnrichedHtml(leagueName)}">${escEnrichedHtml(leagueName)}</span>
+        </div>
+        <div class="live-card-sources">${sourcesHtml}</div>
+      </div>
+      <div class="live-card-scoreboard">
+        <div class="live-card-team home">
+          ${homeLogoHtml}
+          <div style="min-width:0;">
+            <div class="live-card-team-name">${escEnrichedHtml(m.homeTeamName)}</div>
+            <div class="live-card-team-rec">${escEnrichedHtml(m.homeRecord || 'Home')}</div>
+          </div>
+        </div>
+        <div class="live-card-score-col">
+          <div class="live-card-score">${escEnrichedHtml(scoreDisplay)}</div>
+          <div class="live-card-clock${m.state === 'in' ? ' live' : ''}" title="${escEnrichedHtml(m.statusText)}">${escEnrichedHtml(cleanClock)}</div>
+        </div>
+        <div class="live-card-team away">
+          <div style="min-width:0;">
+            <div class="live-card-team-name">${escEnrichedHtml(m.awayTeamName)}</div>
+            <div class="live-card-team-rec">${escEnrichedHtml(m.awayRecord || 'Away')}</div>
+          </div>
+          ${awayLogoHtml}
+        </div>
+      </div>
+      ${periodsHtml}
+      ${quickStatsHtml}
+      ${leaderHtml}
+      ${oddsHtml}
+      <div class="live-card-actions">
+        <button class="btn small" type="button" data-action="inspect">Match Center</button>
+        <button class="btn ghost small" type="button" data-action="load">Load Model</button>
+        ${oneXBetBtnHtml}
+      </div>
+    `;
+
+    card.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('a[data-action="1xbet"]')) return;
+      const isInspect = Boolean(target?.closest('button[data-action="inspect"]'));
+      selectLiveMatch(sport, m, matches, isInspect);
     });
 
-    container.appendChild(btn);
+    container.appendChild(card);
+  }
+}
+
+async function loadMergedLiveGames(sport: SportKey, forceRefresh = false): Promise<void> {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const statusEl = getEl(`${prefix}-live-status`);
+  const errorEl = getEl(`${prefix}-live-error`);
+  const league = getSelect(`${prefix}-league`).value;
+  const queryLeague = league === '1xbet-all' ? 'all' : league;
+
+  statusEl.textContent = 'Merging multi-source live feeds...';
+  errorEl.classList.add('hidden');
+  errorEl.textContent = '';
+
+  try {
+    const url = `/api/live-games?sport=${encodeURIComponent(sport)}&league=${encodeURIComponent(queryLeague)}${forceRefresh ? '&refresh=1' : ''}`;
+    const res = await fetch(url);
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(`Request failed (${res.status})`);
+    }
+    const payload = (await res.json()) as LiveGamesAggregatedResponse & { error?: string };
+    if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+
+    liveBoardState[sport].mergedMatches = payload.matches;
+    const providersText = payload.providersUsed.map(formatSourceBadgeLabel).join(' + ') || 'ESPN';
+    const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
+      timeZone: 'Asia/Manila',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    statusEl.textContent = `Merged (${providersText}) • ${payload.liveCount} live / ${payload.totalCount} total • ${timeStr} PHT`;
+    renderMatchStrip(sport, payload.matches);
+  } catch (err) {
+    statusEl.textContent = 'Multi-source merge unavailable';
+    errorEl.textContent = err instanceof Error ? err.message : 'Unable to load multi-source live games.';
+    errorEl.classList.remove('hidden');
+  }
+}
+
+function setLiveBoardAutoRefresh(sport: SportKey, enabled: boolean): void {
+  const prefix = sport === 'football' ? 'fb' : 'bb';
+  const state = liveBoardState[sport];
+  if (state.autoTimer !== null) {
+    window.clearInterval(state.autoTimer);
+    state.autoTimer = null;
+  }
+  const btn = document.getElementById(`${prefix}-board-auto-refresh`);
+  if (btn) {
+    btn.textContent = enabled ? 'Auto 30s: ON' : 'Auto 30s: OFF';
+    btn.classList.toggle('active', enabled);
+  }
+  if (enabled) {
+    state.autoTimer = window.setInterval(() => {
+      if (document.hidden || activeTab !== sport) return;
+      if (state.mergedMatches) {
+        void loadMergedLiveGames(sport, true);
+      } else {
+        void loadLiveLeague(sport, true);
+      }
+    }, 30_000);
   }
 }
 
@@ -376,6 +646,7 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
   const league = getSelect(`${prefix}-league`).value;
   const statusEl = getEl(`${prefix}-live-status`);
   const errorEl = getEl(`${prefix}-live-error`);
+  liveBoardState[sport].mergedMatches = null;
 
   statusEl.textContent = 'Loading live data...';
   errorEl.classList.add('hidden');
@@ -759,6 +1030,8 @@ async function loadProvidersStatus(): Promise<void> {
     if (!res.ok) return;
     const d = (await res.json()) as {
       espn: { active: boolean };
+      oneXBetGlobal?: { active: boolean };
+      nbaCdn?: { active: boolean };
       oneXBetTableTennis: { active: boolean };
       apiSports: { active: boolean };
       oddsApi: { active: boolean };
@@ -768,10 +1041,12 @@ async function loadProvidersStatus(): Promise<void> {
       `<span class="provider-chip${on ? ' on' : ''}">${on ? '● ' : '○ '}${label}</span>`;
     strip.innerHTML = [
       chip('ESPN Free (Active)', d.espn.active),
+      chip('1xBet Global Free (Active)', d.oneXBetGlobal?.active ?? true),
+      chip('NBA Live CDN Free (Active)', d.nbaCdn?.active ?? true),
       chip('1xBet TT Free (Active)', d.oneXBetTableTennis.active),
-      chip(d.apiSports.active ? 'API-Sports Free (Active)' : 'API-Sports (Add Free Key)', d.apiSports.active),
-      chip(d.oddsApi.active ? 'The Odds API Free (Active)' : 'The Odds API (Add Free Key)', d.oddsApi.active),
-      chip(d.sportApi.active ? 'SportAPI Free (Active)' : 'SportAPI (Add Free Key)', d.sportApi.active),
+      chip(d.apiSports.active ? 'API-Sports (Active)' : 'API-Sports (Add Free Key)', d.apiSports.active),
+      chip(d.oddsApi.active ? 'The Odds API (Active)' : 'The Odds API (Add Free Key)', d.oddsApi.active),
+      chip(d.sportApi.active ? 'SportAPI (Active)' : 'SportAPI (Add Free Key)', d.sportApi.active),
     ].join('');
   } catch {
     // Ignore status strip error
@@ -956,13 +1231,19 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
   const statRows: string[] = [];
   if (game.stats) {
     if (game.stats.possession) statRows.push(renderEnrichedStatRow('Possession', game.stats.possession, '%'));
+    if (game.stats.totalShots) statRows.push(renderEnrichedStatRow('Total Shots', game.stats.totalShots));
     if (game.stats.shotsOnTarget) statRows.push(renderEnrichedStatRow('Shots on Target', game.stats.shotsOnTarget));
     if (game.stats.corners) statRows.push(renderEnrichedStatRow('Corners', game.stats.corners));
     if (game.stats.liveXg) statRows.push(renderEnrichedStatRow('Live xG', game.stats.liveXg));
+    if (game.stats.yellowCards) statRows.push(renderEnrichedStatRow('Yellow Cards', game.stats.yellowCards));
     if (game.stats.redCards) statRows.push(renderEnrichedStatRow('Red Cards', game.stats.redCards));
     if (game.stats.fgPct) statRows.push(renderEnrichedStatRow('FG %', game.stats.fgPct, '%'));
     if (game.stats.threePct) statRows.push(renderEnrichedStatRow('3PT %', game.stats.threePct, '%'));
+    if (game.stats.ftPct) statRows.push(renderEnrichedStatRow('FT %', game.stats.ftPct, '%'));
     if (game.stats.rebounds) statRows.push(renderEnrichedStatRow('Rebounds', game.stats.rebounds));
+    if (game.stats.assists) statRows.push(renderEnrichedStatRow('Assists', game.stats.assists));
+    if (game.stats.steals) statRows.push(renderEnrichedStatRow('Steals', game.stats.steals));
+    if (game.stats.blocks) statRows.push(renderEnrichedStatRow('Blocks', game.stats.blocks));
     if (game.stats.turnovers) statRows.push(renderEnrichedStatRow('Turnovers', game.stats.turnovers));
     if (game.stats.fouls) statRows.push(renderEnrichedStatRow('Fouls', game.stats.fouls));
   }
@@ -1108,6 +1389,22 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
     latestPlay: latestEv ? `${latestEv.time ? `${latestEv.time} — ` : ''}${latestEv.text}` : undefined,
   });
 
+  const winProbHtml = game.winProb
+    ? `<div class="enriched-winprob">
+         <div class="enriched-winprob-head">
+           <span>${escEnrichedHtml(game.home.name)} ${game.winProb.home.toFixed(1)}%</span>
+           <span>Live Win Probability</span>
+           <span>${game.winProb.away.toFixed(1)}% ${escEnrichedHtml(game.away.name)}</span>
+         </div>
+         <div class="enriched-winprob-bar">
+           <div class="enriched-winprob-home" style="width:${Math.max(2, Math.min(98, game.winProb.home))}%"></div>
+           <div class="enriched-winprob-away" style="width:${Math.max(2, Math.min(98, game.winProb.away))}%"></div>
+         </div>
+       </div>`
+    : '';
+
+  const isAutoOn = enrichedAutoTimer[sport] !== null;
+
   card.innerHTML = `
     <div class="enriched-header">
       <div class="enriched-badges">
@@ -1115,7 +1412,10 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
         <span class="badge">${escEnrichedHtml(game.league.toUpperCase())}</span>
         ${sourcePills}
       </div>
-      <button id="${prefix}-refresh-enriched" class="btn ghost small" type="button">Refresh Match Center</button>
+      <div class="live-board-controls">
+        <button id="${prefix}-auto-enriched" class="btn ghost small${isAutoOn ? ' active' : ''}" type="button">${isAutoOn ? 'Auto 20s: ON' : 'Auto 20s: OFF'}</button>
+        <button id="${prefix}-refresh-enriched" class="btn ghost small" type="button">Refresh Match Center</button>
+      </div>
     </div>
     <div class="enriched-scoreboard">
       <div class="enriched-team home">
@@ -1138,6 +1438,7 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
         ${awayLogoHtml}
       </div>
     </div>
+    ${winProbHtml}
     ${bodyGridHtml}
     ${mediaPanelHtml}
   `;
@@ -1155,7 +1456,29 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
 
   const refreshBtn = document.getElementById(`${prefix}-refresh-enriched`);
   refreshBtn?.addEventListener('click', () => {
-    void loadEnrichedLiveGame(sport, game.league, game.id, true);
+    const sel = enrichedActiveSelection[sport];
+    const targetLeague = sel?.league || getSelect(`${prefix}-league`).value;
+    const targetId = sel?.eventId || game.id;
+    void loadEnrichedLiveGame(sport, targetLeague, targetId, true);
+  });
+
+  const autoBtn = document.getElementById(`${prefix}-auto-enriched`);
+  autoBtn?.addEventListener('click', () => {
+    if (enrichedAutoTimer[sport] !== null) {
+      window.clearInterval(enrichedAutoTimer[sport]!);
+      enrichedAutoTimer[sport] = null;
+      autoBtn.textContent = 'Auto 20s: OFF';
+      autoBtn.classList.remove('active');
+    } else {
+      autoBtn.textContent = 'Auto 20s: ON';
+      autoBtn.classList.add('active');
+      enrichedAutoTimer[sport] = window.setInterval(() => {
+        if (document.hidden || activeTab !== sport) return;
+        const sel = enrichedActiveSelection[sport];
+        if (!sel) return;
+        void loadEnrichedLiveGame(sport, sel.league, sel.eventId, true);
+      }, 20_000);
+    }
   });
 
   const applyOddsBtn = document.getElementById(`${prefix}-apply-enriched-odds`);
@@ -1194,6 +1517,7 @@ async function loadEnrichedLiveGame(
   const prefix = sport === 'football' ? 'fb' : 'bb';
   const card = getEl(`${prefix}-enriched-game-card`);
   const reqId = ++enrichedRequestToken[sport];
+  enrichedActiveSelection[sport] = { league, eventId };
 
   card.classList.remove('hidden');
   card.innerHTML = `<span class="match-empty">Loading live match stats, events &amp; odds...</span>`;
@@ -2318,10 +2642,109 @@ function applyTableTennisMatch(m: TableTennisMatch): void {
   updateTableTennis();
 }
 
+function renderTableTennisPicks(): void {
+  const listEl = document.getElementById('tt-picks-list');
+  const statusEl = document.getElementById('tt-picks-status');
+  if (!listEl || !statusEl) return;
+
+  const allPicks: TableTennisBetSuggestion[] = ttLiveData?.suggestions ?? [];
+  const evCount = allPicks.filter((p) => p.ev !== null && p.ev > 0).length;
+  const liveCount = allPicks.filter((p) => p.state === 'live').length;
+  statusEl.textContent =
+    allPicks.length > 0
+      ? `${allPicks.length} scanned • ${evCount} +EV • ${liveCount} live`
+      : 'No Table Tennis EV picks yet';
+
+  const filtered = allPicks.filter((p) => {
+    if (ttPicksFilter === 'live') return p.state === 'live';
+    if (ttPicksFilter === 'upcoming') return p.state === 'pre';
+    if (ttPicksFilter === 'ev') return p.ev !== null && p.ev > 0;
+    return true;
+  });
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const emptyMsg =
+      ttPicksFilter === 'live'
+        ? 'No LIVE Table Tennis matches right now — switch to "Upcoming" or "All".'
+        : ttPicksFilter === 'ev'
+          ? 'No positive +EV Table Tennis edges right now — switch to "All" to see top model leans.'
+          : 'No Table Tennis matches found right now.';
+    listEl.innerHTML = `<span class="match-empty">${emptyMsg}</span>`;
+    return;
+  }
+
+  for (const p of filtered.slice(0, 12)) {
+    const card = document.createElement('div');
+    card.className = p.state === 'live' ? 'pick-card is-live' : 'pick-card';
+
+    const verdictClass =
+      p.verdict === 'LIVE VALUE' ? 'live-val' : p.verdict === 'VALUE BET' ? 'val-bet' : 'lean';
+    const scoreBadge =
+      p.state === 'live'
+        ? `<span class="pick-score-badge">${p.setsP1}–${p.setsP2} (${p.currentSetP1}–${p.currentSetP2})</span>`
+        : '';
+    const oddsHtml = p.bookOdds ? `<span>Odds ${p.bookOdds.toFixed(2)}</span>` : '';
+    const evHtml =
+      p.ev !== null
+        ? `<span class="${p.ev > 0 ? 'pos' : ''}">EV ${fmtSignedPct(p.ev)}</span>`
+        : `<span class="pos">Lean ${fmtPct(p.modelProb)}</span>`;
+    const kellyHtml = p.kellyPct > 0 ? `<span>Kelly ${p.kellyPct.toFixed(1)}%</span>` : '';
+    const timeText = p.state === 'live' ? `LIVE • ${p.statusText}` : p.statusText;
+
+    card.innerHTML = `
+      <div class="pick-card-top">
+        <span class="pick-league-pill">${p.league}</span>
+        <span class="pick-verdict-pill ${verdictClass}">${p.verdict}</span>
+      </div>
+      <div class="pick-matchup">
+        <span>${p.player1} vs ${p.player2}</span>
+        ${scoreBadge}
+      </div>
+      <div class="pick-rec-box">
+        <span class="pick-rec-label">${p.pickLabel}</span>
+        <span class="pick-rec-market">${p.marketGroup}</span>
+      </div>
+      <div class="pick-metrics">
+        <span>Model ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        ${oddsHtml}
+        ${evHtml}
+        ${kellyHtml}
+      </div>
+      <p class="pick-summary">${p.summary}</p>
+      <div class="pick-card-foot">
+        <span class="pick-time ${p.state === 'live' ? 'live' : ''}">${timeText}</span>
+        <button type="button" class="btn secondary small pick-load-btn">Load Match</button>
+      </div>
+    `;
+
+    const loadBtn = card.querySelector<HTMLButtonElement>('.pick-load-btn');
+    loadBtn?.addEventListener('click', () => {
+      const match = ttLiveData?.matches.find((m) => m.id === p.matchId);
+      if (match) {
+        applyTableTennisMatch(match);
+        getSelect('tt-strength-mode').value = 'direct';
+        getEl('tt-elo-fields').classList.add('hidden');
+        getEl('tt-direct-fields').classList.remove('hidden');
+        getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
+        updateTableTennis();
+        document.getElementById('tt-handicap-board')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+
+    listEl.appendChild(card);
+  }
+}
+
 function renderTableTennisMatches(): void {
   const container = getEl('tt-live-matches');
   container.innerHTML = '';
   const list = ttLiveData?.matches ?? [];
+  const suggestionByMatch = new Map<string, TableTennisBetSuggestion>();
+  for (const s of ttLiveData?.suggestions ?? []) {
+    suggestionByMatch.set(s.matchId, s);
+  }
   if (list.length === 0) {
     container.innerHTML = '<span class="match-empty">No 1xBet Table Tennis matches loaded — enter players and odds manually below.</span>';
     return;
@@ -2337,7 +2760,10 @@ function renderTableTennisMatches(): void {
       m.state === 'live'
         ? `${m.player1} ${m.setsP1}–${m.setsP2} ${m.player2}`
         : `${m.player1} vs ${m.player2}`;
-    const stateLabel = m.state === 'live' ? `LIVE • ${m.statusText}` : `${m.league} • ${m.statusText}`;
+    const evPick = suggestionByMatch.get(m.id);
+    const evSuffix = evPick && evPick.ev !== null && evPick.ev > 0 ? ` • EV ${fmtSignedPct(evPick.ev)}` : '';
+    const stateLabel =
+      (m.state === 'live' ? `LIVE • ${m.statusText}` : `${m.league} • ${m.statusText}`) + evSuffix;
 
     const labelSpan = document.createElement('span');
     labelSpan.textContent = title;
@@ -2393,6 +2819,7 @@ async function loadTableTennisFeed(forceRefresh = false): Promise<void> {
     } else {
       renderTableTennisMatches();
     }
+    renderTableTennisPicks();
   } catch (err) {
     statusEl.textContent = '1xBet feed unavailable';
     noticeEl.textContent = err instanceof Error ? err.message : 'Unable to fetch 1xBet Table Tennis feed.';
@@ -5102,6 +5529,55 @@ document.addEventListener('DOMContentLoaded', () => {
   bindSportPicksControls('football');
   bindSportPicksControls('basketball');
 
+  const bindLiveBoardControls = (sport: SportKey): void => {
+    const prefix = sport === 'football' ? 'fb' : 'bb';
+    const currentMatches = (): LiveMatch[] =>
+      liveBoardState[sport].mergedMatches ?? liveState[sport].data?.matches ?? [];
+
+    const setFilter = (mode: LiveBoardFilterMode): void => {
+      liveBoardState[sport].filter = mode;
+      const allBtn = document.getElementById(`${prefix}-matches-filter-all`);
+      const liveBtn = document.getElementById(`${prefix}-matches-filter-live`);
+      allBtn?.classList.toggle('active', mode === 'all');
+      allBtn?.setAttribute('aria-pressed', String(mode === 'all'));
+      liveBtn?.classList.toggle('active', mode === 'live');
+      liveBtn?.setAttribute('aria-pressed', String(mode === 'live'));
+      renderMatchStrip(sport, currentMatches());
+    };
+
+    const setView = (view: LiveBoardViewMode): void => {
+      liveBoardState[sport].view = view;
+      const cardsBtn = document.getElementById(`${prefix}-matches-view-cards`);
+      const pillsBtn = document.getElementById(`${prefix}-matches-view-pills`);
+      cardsBtn?.classList.toggle('active', view === 'cards');
+      cardsBtn?.setAttribute('aria-pressed', String(view === 'cards'));
+      pillsBtn?.classList.toggle('active', view === 'pills');
+      pillsBtn?.setAttribute('aria-pressed', String(view === 'pills'));
+      renderMatchStrip(sport, currentMatches());
+    };
+
+    document.getElementById(`${prefix}-matches-filter-all`)?.addEventListener('click', () => setFilter('all'));
+    document.getElementById(`${prefix}-matches-filter-live`)?.addEventListener('click', () => setFilter('live'));
+    document.getElementById(`${prefix}-matches-view-cards`)?.addEventListener('click', () => setView('cards'));
+    document.getElementById(`${prefix}-matches-view-pills`)?.addEventListener('click', () => setView('pills'));
+    document.getElementById(`${prefix}-merge-live-games`)?.addEventListener('click', () => {
+      void loadMergedLiveGames(sport, true);
+    });
+    document.getElementById(`${prefix}-board-auto-refresh`)?.addEventListener('click', () => {
+      const next = liveBoardState[sport].autoTimer === null;
+      setLiveBoardAutoRefresh(sport, next);
+      if (next) {
+        if (liveBoardState[sport].mergedMatches) {
+          void loadMergedLiveGames(sport, true);
+        } else {
+          void loadLiveLeague(sport, true);
+        }
+      }
+    });
+  };
+  bindLiveBoardControls('football');
+  bindLiveBoardControls('basketball');
+
   updateFootball();
   updateBasketball();
   updateTableTennis();
@@ -5110,6 +5586,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Table Tennis event bindings
   getEl('tt-refresh-live').addEventListener('click', () => void loadTableTennisFeed(true));
+  getEl('tt-picks-refresh').addEventListener('click', () => void loadTableTennisFeed(true));
+  const ttPickFilters: Array<{ id: string; mode: 'all' | 'live' | 'upcoming' | 'ev' }> = [
+    { id: 'tt-picks-all', mode: 'all' },
+    { id: 'tt-picks-live', mode: 'live' },
+    { id: 'tt-picks-upcoming', mode: 'upcoming' },
+    { id: 'tt-picks-ev', mode: 'ev' },
+  ];
+  for (const item of ttPickFilters) {
+    getEl(item.id).addEventListener('click', () => {
+      ttPicksFilter = item.mode;
+      for (const other of ttPickFilters) {
+        const active = other.mode === item.mode;
+        getEl(other.id).classList.toggle('active', active);
+        getEl(other.id).setAttribute('aria-pressed', String(active));
+      }
+      renderTableTennisPicks();
+    });
+  }
   getEl('tt-mode-pre').addEventListener('click', () => {
     setTableTennisLiveMode(false);
     updateTableTennis();

@@ -1,10 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ALLOWED_LEAGUES, fetchLeagueLiveData, type SportKey } from '../src/liveData.js';
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(res: ServerResponse, status: number, body: unknown, cacheHeader?: string): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (cacheHeader) {
+    res.setHeader('Cache-Control', cacheHeader);
+  }
   res.end(JSON.stringify(body));
 }
 
@@ -21,7 +24,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   try {
     const data = await fetchLeagueLiveData(sport, league, refresh);
-    sendJson(res, 200, data);
+    const cacheHeader = refresh ? 'no-store' : 'public, s-maxage=15, stale-while-revalidate=30';
+    sendJson(res, 200, data, cacheHeader);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to fetch live sports data.';
     sendJson(res, 502, { error: message });
