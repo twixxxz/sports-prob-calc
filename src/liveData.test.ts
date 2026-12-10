@@ -526,6 +526,80 @@ test('parse1xBetTableTennisFeed parses live 1xBet sets, current set points, and 
   assert.equal(matches[0].bestOf, 5);
 });
 
+test('parseEspnSummaryToEnrichedGame extracts NCAA half splits and live player box score leaders', () => {
+  const ncaa = parseEspnSummaryToEnrichedGame(
+    {
+      header: {
+        id: '401722222',
+        competitions: [
+          {
+            status: { type: { state: 'in', name: 'STATUS_IN_PROGRESS', shortDetail: '6:15 - 2nd' } },
+            competitors: [
+              {
+                id: '328',
+                homeAway: 'home',
+                score: '64',
+                linescores: [{ value: 36 }, { value: 28 }],
+                record: [{ summary: '9-1' }],
+                team: { id: '328', displayName: 'Utah State Aggies', logos: [{ href: 'https://logo/usu.png' }] },
+              },
+              {
+                id: '252',
+                homeAway: 'away',
+                score: '61',
+                linescores: [{ value: 33 }, { value: 28 }],
+                record: [{ summary: '8-2' }],
+                team: { id: '252', displayName: 'BYU Cougars', logos: [{ href: 'https://logo/byu.png' }] },
+              },
+            ],
+          },
+        ],
+      },
+      boxscore: {
+        players: [
+          {
+            team: { id: '328' },
+            statistics: [
+              {
+                labels: ['MIN', 'FG', '3PT', 'REB', 'AST', 'PTS'],
+                athletes: [
+                  { athlete: { shortName: 'M. Falslev', position: { abbreviation: 'G' } }, stats: ['29', '7-12', '3-5', '6', '4', '19'] },
+                  { athlete: { shortName: 'I. Martinez', position: { abbreviation: 'G' } }, stats: ['27', '5-10', '2-4', '4', '3', '15'] },
+                ],
+              },
+            ],
+          },
+          {
+            team: { id: '252' },
+            statistics: [
+              {
+                labels: ['MIN', 'FG', '3PT', 'REB', 'AST', 'PTS'],
+                athletes: [
+                  { athlete: { shortName: 'E. Demin', position: { abbreviation: 'G' } }, stats: ['30', '6-13', '2-6', '5', '7', '17'] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      plays: [
+        { clock: { displayValue: '6:20' }, period: { number: 2 }, team: { id: '328' }, text: 'M. Falslev makes 3pt', scoringPlay: true },
+      ],
+    },
+    'basketball',
+    'mens-college-basketball',
+    '401722222',
+  );
+
+  assert.equal(ncaa.status, 'live');
+  assert.deepEqual(ncaa.home.periodScores, [36, 28]);
+  assert.equal(ncaa.recentEvents?.[0]?.time, '2H 6:20');
+  assert.equal(ncaa.playerStats?.home[0]?.name, 'M. Falslev');
+  assert.equal(ncaa.playerStats?.home[0]?.pts, 19);
+  assert.equal(ncaa.playerStats?.away[0]?.name, 'E. Demin');
+  assert.equal(ncaa.playerStats?.away[0]?.pts, 17);
+});
+
 test('PBA, KBL, and JBL leagues load full team directories and parse API-Sports games', async () => {
   const [pba, kbl, jbl] = await Promise.all([
     fetchLeagueLiveData('basketball', 'pba'),

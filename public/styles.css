@@ -2280,3 +2280,66 @@ th {
   flex-wrap: wrap;
   gap: 0.4rem;
 }
+
+.enriched-players-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.enriched-player-team {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.25rem;
+  color: #38bdf8;
+}
+
+.enriched-player-team.away {
+  color: #f59e0b;
+}
+
+.enriched-player-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  padding: 0.22rem 0.35rem;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  margin-bottom: 0.2rem;
+}
+
+.enriched-player-name {
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.enriched-player-name small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.enriched-player-stat {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.enriched-ev-tag {
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 4px;
+  padding: 0.06rem 0.3rem;
+  margin-top: 0.18rem;
+  align-self: flex-start;
+}

@@ -518,12 +518,20 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
     .map((s) => `<span class="enriched-source-pill">${escEnrichedHtml(s)}</span>`)
     .join('');
 
+  const isNcaaMen = game.league === 'mens-college-basketball';
   const periodCount = Math.max(game.home.periodScores.length, game.away.periodScores.length);
   let periodsHtml = '';
   if (periodCount > 0) {
     const chips: string[] = [];
     for (let i = 0; i < periodCount; i++) {
-      const label = sport === 'football' ? `${i + 1}H` : i < 4 ? `Q${i + 1}` : `OT${i - 3}`;
+      const label =
+        sport === 'football' || isNcaaMen
+          ? i < 2
+            ? `${i + 1}H`
+            : `OT${i - 1}`
+          : i < 4
+            ? `Q${i + 1}`
+            : `OT${i - 3}`;
       const hs = game.home.periodScores[i] ?? 0;
       const as = game.away.periodScores[i] ?? 0;
       chips.push(`<span class="enriched-period-chip">${label}: ${hs}–${as}</span>`);
@@ -571,28 +579,69 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
          </div>`
       : '';
 
+  let playersPanelHtml = '';
+  if (game.playerStats && (game.playerStats.home.length > 0 || game.playerStats.away.length > 0)) {
+    const renderTeamPlayers = (teamName: string, list: typeof game.playerStats.home, sideClass: string): string => {
+      if (list.length === 0) return '';
+      return `
+        <div class="enriched-player-group">
+          <div class="enriched-player-team ${sideClass}">${escEnrichedHtml(teamName)}</div>
+          ${list
+            .map(
+              (p) => `
+            <div class="enriched-player-row">
+              <span class="enriched-player-name">${escEnrichedHtml(p.name)}${p.position ? ` <small>${escEnrichedHtml(p.position)}</small>` : ''}</span>
+              <span class="enriched-player-stat">${escEnrichedHtml(p.statLine)}</span>
+            </div>`,
+            )
+            .join('')}
+        </div>
+      `;
+    };
+    playersPanelHtml = `
+      <div class="enriched-subpanel">
+        <h3 class="enriched-subpanel-title">Live Player Box Score</h3>
+        <div class="enriched-players-grid">
+          ${renderTeamPlayers(game.home.name, game.playerStats.home, 'home')}
+          ${renderTeamPlayers(game.away.name, game.playerStats.away, 'away')}
+        </div>
+      </div>
+    `;
+  }
+
   let oddsPanelHtml = '';
   if (game.liveOdds) {
     const o = game.liveOdds;
+    const evTag = (prob: number | null, decOdds: number | undefined): string => {
+      if (prob === null || !decOdds || decOdds <= 1.01) return '';
+      const ev = prob * decOdds - 1;
+      if (ev <= 0.015) return '';
+      return `<em class="enriched-ev-tag">+EV +${(ev * 100).toFixed(1)}%</em>`;
+    };
+    const bbModel = sport === 'basketball' ? lastBasketballModel : null;
     const pills: string[] = [];
     if (o.homeML !== undefined) {
-      pills.push(`<div class="enriched-odds-pill"><span>Home ML</span><strong>${o.homeML.toFixed(2)}</strong></div>`);
+      pills.push(
+        `<div class="enriched-odds-pill"><span>${escEnrichedHtml(game.home.name)} ML</span><strong>${o.homeML.toFixed(2)}</strong>${evTag(bbModel?.homeWin ?? null, o.homeML)}</div>`,
+      );
     }
     if (o.draw !== undefined) {
       pills.push(`<div class="enriched-odds-pill"><span>Draw</span><strong>${o.draw.toFixed(2)}</strong></div>`);
     }
     if (o.awayML !== undefined) {
-      pills.push(`<div class="enriched-odds-pill"><span>Away ML</span><strong>${o.awayML.toFixed(2)}</strong></div>`);
+      pills.push(
+        `<div class="enriched-odds-pill"><span>${escEnrichedHtml(game.away.name)} ML</span><strong>${o.awayML.toFixed(2)}</strong>${evTag(bbModel?.awayWin ?? null, o.awayML)}</div>`,
+      );
     }
     if (o.spread) {
       const sign = o.spread.line > 0 ? '+' : '';
       pills.push(
-        `<div class="enriched-odds-pill"><span>Home ${sign}${o.spread.line}</span><strong>${o.spread.home.toFixed(2)} / ${o.spread.away.toFixed(2)}</strong></div>`,
+        `<div class="enriched-odds-pill"><span>Home ${sign}${o.spread.line}</span><strong>${o.spread.home.toFixed(2)} / ${o.spread.away.toFixed(2)}</strong>${evTag(bbModel?.homeSpreadCover ?? null, o.spread.home)}</div>`,
       );
     }
     if (o.total) {
       pills.push(
-        `<div class="enriched-odds-pill"><span>O/U ${o.total.line}</span><strong>${o.total.over.toFixed(2)} / ${o.total.under.toFixed(2)}</strong></div>`,
+        `<div class="enriched-odds-pill"><span>O/U ${o.total.line}</span><strong>${o.total.over.toFixed(2)} / ${o.total.under.toFixed(2)}</strong>${evTag(bbModel?.overTotal ?? null, o.total.over)}</div>`,
       );
     }
     oddsPanelHtml = `
@@ -614,8 +663,8 @@ function renderEnrichedLiveGame(sport: SportKey, game: EnrichedLiveGame): void {
     : '';
 
   const bodyGridHtml =
-    statsPanelHtml || eventsPanelHtml || oddsPanelHtml
-      ? `<div class="enriched-body-grid">${statsPanelHtml}${eventsPanelHtml}${oddsPanelHtml}</div>`
+    statsPanelHtml || playersPanelHtml || eventsPanelHtml || oddsPanelHtml
+      ? `<div class="enriched-body-grid">${statsPanelHtml}${playersPanelHtml}${eventsPanelHtml}${oddsPanelHtml}</div>`
       : `<p class="match-empty" style="margin:0;">Detailed live stats and play-by-play will appear once kickoff/tip-off begins.</p>`;
 
   card.innerHTML = `
