@@ -1536,3 +1536,526 @@ export async function fetchSportBetSuggestions(
     picks: top,
   };
 }
+
+// ============================================================================
+// Enriched Live Game (ESPN Summary + optional API-Sports / The Odds API hooks)
+// ============================================================================
+
+export interface TeamLiveState {
+  id?: string;
+  name: string;
+  logo: string;
+  score: number;
+  periodScores: number[];
+  record: string;
+}
+
+export interface EnrichedLiveGameStats {
+  // Football
+  possession?: [number, number];
+  shotsOnTarget?: [number, number];
+  corners?: [number, number];
+  liveXg?: [number, number];
+  redCards?: [number, number];
+  // Basketball
+  fgPct?: [number, number];
+  threePct?: [number, number];
+  rebounds?: [number, number];
+  turnovers?: [number, number];
+  fouls?: [number, number];
+}
+
+export interface EnrichedLiveGameEvent {
+  time: string;
+  team: 'home' | 'away';
+  text: string;
+}
+
+export interface EnrichedLiveOdds {
+  bookmaker: string;
+  homeML?: number;
+  awayML?: number;
+  draw?: number;
+  spread?: { line: number; home: number; away: number };
+  total?: { line: number; over: number; under: number };
+}
+
+export interface EnrichedLiveGame {
+  id: string;
+  sport: 'football' | 'basketball';
+  league: string;
+  status: 'live' | 'halftime' | 'scheduled' | 'final';
+  clock: string;
+  home: TeamLiveState;
+  away: TeamLiveState;
+  sources: ('espn' | 'api-sports' | 'odds-api')[];
+  stats?: EnrichedLiveGameStats;
+  recentEvents?: EnrichedLiveGameEvent[];
+  liveOdds?: EnrichedLiveOdds;
+}
+
+interface EspnSummaryCompetitor {
+  id?: string;
+  homeAway?: string;
+  score?: string;
+  linescores?: Array<{ displayValue?: string; value?: number }>;
+  record?: Array<{ summary?: string }>;
+  team?: {
+    id?: string;
+    displayName?: string;
+    shortDisplayName?: string;
+    abbreviation?: string;
+    logos?: Array<{ href?: string }>;
+    logo?: string;
+  };
+}
+
+interface EspnSummaryBoxTeam {
+  homeAway?: string;
+  team?: { id?: string };
+  statistics?: Array<{
+    name?: string;
+    label?: string;
+    displayValue?: string;
+  }>;
+}
+
+interface EspnSummaryPayload {
+  header?: {
+    id?: string;
+    competitions?: Array<{
+      date?: string;
+      status?: {
+        type?: {
+          state?: string;
+          name?: string;
+          shortDetail?: string;
+          detail?: string;
+        };
+      };
+      competitors?: EspnSummaryCompetitor[];
+    }>;
+  };
+  boxscore?: {
+    teams?: EspnSummaryBoxTeam[];
+  };
+  keyEvents?: Array<{
+    clock?: { displayValue?: string };
+    team?: { id?: string };
+    text?: string;
+    shortText?: string;
+    type?: { text?: string };
+  }>;
+  plays?: Array<{
+    clock?: { displayValue?: string };
+    period?: { number?: number; displayValue?: string };
+    team?: { id?: string };
+    text?: string;
+    scoringPlay?: boolean;
+  }>;
+  pickcenter?: Array<{
+    provider?: { name?: string };
+    spread?: number;
+    overUnder?: number;
+    overOdds?: number;
+    underOdds?: number;
+    homeTeamOdds?: { moneyLine?: number; spreadOdds?: number };
+    awayTeamOdds?: { moneyLine?: number; spreadOdds?: number };
+    drawOdds?: { moneyLine?: number };
+  }>;
+}
+
+function parseNumericStat(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/%/g, '').trim();
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function extractTeamStat(team: EspnSummaryBoxTeam | undefined, candidateNames: string[]): number | null {
+  const stats = team?.statistics;
+  if (!Array.isArray(stats)) return null;
+  const lowerCandidates = candidateNames.map((c) => c.toLowerCase());
+  const match = stats.find((s) => {
+    const n = (s.name ?? '').toLowerCase();
+    const l = (s.label ?? '').toLowerCase();
+    return lowerCandidates.includes(n) || lowerCandidates.includes(l);
+  });
+  return parseNumericStat(match?.displayValue);
+}
+
+function pairStat(
+  homeTeam: EspnSummaryBoxTeam | undefined,
+  awayTeam: EspnSummaryBoxTeam | undefined,
+  candidateNames: string[],
+): [number, number] | undefined {
+  const h = extractTeamStat(homeTeam, candidateNames);
+  const a = extractTeamStat(awayTeam, candidateNames);
+  if (h === null || a === null) return undefined;
+  return [h, a];
+}
+
+function buildTeamLiveState(comp: EspnSummaryCompetitor | undefined): TeamLiveState {
+  const scoreNum = Number(comp?.score ?? 0);
+  const periodScores = Array.isArray(comp?.linescores)
+    ? comp.linescores
+        .map((ls) => (typeof ls.value === 'number' ? ls.value : Number(ls.displayValue ?? NaN)))
+        .filter((n) => Number.isFinite(n))
+    : [];
+
+  return {
+    id: comp?.team?.id ?? comp?.id,
+    name: comp?.team?.displayName ?? comp?.team?.shortDisplayName ?? 'Unknown',
+    logo: comp?.team?.logos?.[0]?.href ?? comp?.team?.logo ?? '',
+    score: Number.isFinite(scoreNum) ? scoreNum : 0,
+    periodScores,
+    record: comp?.record?.[0]?.summary ?? '',
+  };
+}
+
+export function parseEspnSummaryToEnrichedGame(
+  payload: EspnSummaryPayload,
+  sport: SportKey,
+  league: string,
+  eventId: string,
+): EnrichedLiveGame {
+  const comp = payload.header?.competitions?.[0];
+  const competitors = comp?.competitors ?? [];
+  const homeComp = competitors.find((c) => c.homeAway === 'home') ?? competitors[0];
+  const awayComp = competitors.find((c) => c.homeAway === 'away') ?? competitors[1];
+
+  const home = buildTeamLiveState(homeComp);
+  const away = buildTeamLiveState(awayComp);
+
+  const rawState = comp?.status?.type?.state ?? 'pre';
+  const rawName = (comp?.status?.type?.name ?? '').toUpperCase();
+  const shortDetail = comp?.status?.type?.shortDetail ?? comp?.status?.type?.detail ?? '';
+  const upperDetail = shortDetail.toUpperCase();
+
+  let status: EnrichedLiveGame['status'] = 'scheduled';
+  if (rawState === 'post' || rawName.includes('FINAL')) {
+    status = 'final';
+  } else if (
+    rawName.includes('HALFTIME') ||
+    upperDetail === 'HT' ||
+    upperDetail.includes('HALFTIME')
+  ) {
+    status = 'halftime';
+  } else if (rawState === 'in') {
+    status = 'live';
+  }
+
+  const clock =
+    status === 'scheduled'
+      ? formatPhilippineTime(comp?.date) ?? (shortDetail || 'Scheduled')
+      : shortDetail || (status === 'halftime' ? 'HT' : status === 'final' ? 'Final' : 'LIVE');
+
+  // Boxscore team stats
+  const boxTeams = payload.boxscore?.teams ?? [];
+  const homeBox =
+    boxTeams.find((t) => t.homeAway === 'home') ??
+    (home.id ? boxTeams.find((t) => t.team?.id === home.id) : undefined) ??
+    boxTeams[0];
+  const awayBox =
+    boxTeams.find((t) => t.homeAway === 'away') ??
+    (away.id ? boxTeams.find((t) => t.team?.id === away.id) : undefined) ??
+    boxTeams[1];
+
+  const stats: EnrichedLiveGameStats = {};
+  if (sport === 'football') {
+    const possession = pairStat(homeBox, awayBox, ['possessionPct', 'possession']);
+    const shotsOnTarget = pairStat(homeBox, awayBox, ['shotsOnTarget', 'shots on goal', 'on target']);
+    const corners = pairStat(homeBox, awayBox, ['wonCorners', 'corners']);
+    const liveXg = pairStat(homeBox, awayBox, ['expectedGoals', 'xg']);
+    const redCards = pairStat(homeBox, awayBox, ['redCards', 'red cards']);
+    if (possession) stats.possession = possession;
+    if (shotsOnTarget) stats.shotsOnTarget = shotsOnTarget;
+    if (corners) stats.corners = corners;
+    if (liveXg) stats.liveXg = liveXg;
+    if (redCards) stats.redCards = redCards;
+  } else {
+    const fgPct = pairStat(homeBox, awayBox, ['fieldGoalPct', 'fg%']);
+    const threePct = pairStat(homeBox, awayBox, ['threePointFieldGoalPct', '3p%', '3pt%']);
+    const rebounds = pairStat(homeBox, awayBox, ['totalRebounds', 'rebounds']);
+    const turnovers = pairStat(homeBox, awayBox, ['turnovers', 'to']);
+    const fouls = pairStat(homeBox, awayBox, ['fouls', 'personal fouls']);
+    if (fgPct) stats.fgPct = fgPct;
+    if (threePct) stats.threePct = threePct;
+    if (rebounds) stats.rebounds = rebounds;
+    if (turnovers) stats.turnovers = turnovers;
+    if (fouls) stats.fouls = fouls;
+  }
+
+  // Recent events (most recent first, capped to 10)
+  const recentEvents: EnrichedLiveGameEvent[] = [];
+  if (sport === 'football' && Array.isArray(payload.keyEvents) && payload.keyEvents.length > 0) {
+    const recent = payload.keyEvents.slice(-10).reverse();
+    for (const ev of recent) {
+      const text = (ev.shortText || ev.text || ev.type?.text || '').trim();
+      if (!text) continue;
+      const teamSide: 'home' | 'away' = ev.team?.id && ev.team.id === away.id ? 'away' : 'home';
+      recentEvents.push({
+        time: ev.clock?.displayValue ?? '',
+        team: teamSide,
+        text,
+      });
+    }
+  } else if (Array.isArray(payload.plays) && payload.plays.length > 0) {
+    const scoringPlays = payload.plays.filter((p) => p.scoringPlay && p.text);
+    const sourcePlays = scoringPlays.length >= 3 ? scoringPlays : payload.plays.filter((p) => p.text);
+    const recent = sourcePlays.slice(-10).reverse();
+    for (const p of recent) {
+      const text = (p.text ?? '').trim();
+      if (!text) continue;
+      const periodPrefix = p.period?.number ? `Q${p.period.number} ` : '';
+      const clockStr = p.clock?.displayValue ? `${periodPrefix}${p.clock.displayValue}` : periodPrefix.trim();
+      const teamSide: 'home' | 'away' = p.team?.id && p.team.id === away.id ? 'away' : 'home';
+      recentEvents.push({
+        time: clockStr,
+        team: teamSide,
+        text,
+      });
+    }
+  }
+
+  // Live odds from ESPN pickcenter
+  let liveOdds: EnrichedLiveOdds | undefined;
+  const pc = payload.pickcenter?.[0];
+  if (pc) {
+    const homeML = americanToDecimal(pc.homeTeamOdds?.moneyLine) ?? undefined;
+    const awayML = americanToDecimal(pc.awayTeamOdds?.moneyLine) ?? undefined;
+    const draw = americanToDecimal(pc.drawOdds?.moneyLine) ?? undefined;
+
+    const spreadHomeOdds = americanToDecimal(pc.homeTeamOdds?.spreadOdds) ?? 1.91;
+    const spreadAwayOdds = americanToDecimal(pc.awayTeamOdds?.spreadOdds) ?? 1.91;
+    const spread =
+      typeof pc.spread === 'number' && Number.isFinite(pc.spread)
+        ? { line: pc.spread, home: spreadHomeOdds, away: spreadAwayOdds }
+        : undefined;
+
+    const overDec = americanToDecimal(pc.overOdds) ?? 1.91;
+    const underDec = americanToDecimal(pc.underOdds) ?? 1.91;
+    const total =
+      typeof pc.overUnder === 'number' && Number.isFinite(pc.overUnder)
+        ? { line: pc.overUnder, over: overDec, under: underDec }
+        : undefined;
+
+    if (homeML || awayML || draw || spread || total) {
+      liveOdds = {
+        bookmaker: pc.provider?.name ?? 'ESPN Bet',
+        ...(homeML !== undefined ? { homeML } : {}),
+        ...(awayML !== undefined ? { awayML } : {}),
+        ...(draw !== undefined ? { draw } : {}),
+        ...(spread ? { spread } : {}),
+        ...(total ? { total } : {}),
+      };
+    }
+  }
+
+  return {
+    id: payload.header?.id ?? eventId,
+    sport,
+    league,
+    status,
+    clock,
+    home,
+    away,
+    sources: ['espn'],
+    ...(Object.keys(stats).length > 0 ? { stats } : {}),
+    ...(recentEvents.length > 0 ? { recentEvents } : {}),
+    ...(liveOdds ? { liveOdds } : {}),
+  };
+}
+
+function normalizeTeamToken(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function teamsRoughlyMatch(a: string, b: string): boolean {
+  const na = normalizeTeamToken(a);
+  const nb = normalizeTeamToken(b);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+
+const ODDS_API_SPORT_MAP: Record<string, string> = {
+  'eng.1': 'soccer_epl',
+  'esp.1': 'soccer_spain_la_liga',
+  'ita.1': 'soccer_italy_serie_a',
+  'ger.1': 'soccer_germany_bundesliga',
+  'fra.1': 'soccer_france_ligue_one',
+  'uefa.champions': 'soccer_uefa_champs_league',
+  nba: 'basketball_nba',
+  wnba: 'basketball_wnba',
+  'mens-college-basketball': 'basketball_ncaab',
+};
+
+async function enrichWithApiSports(game: EnrichedLiveGame, apiKey: string): Promise<void> {
+  if (game.sport !== 'football' || game.status === 'scheduled') return;
+  try {
+    const res = await fetch('https://v3.football.api-sports.io/fixtures?live=all', {
+      headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return;
+    const json = (await res.json()) as {
+      response?: Array<{
+        fixture?: { id?: number };
+        teams?: { home?: { name?: string }; away?: { name?: string } };
+      }>;
+    };
+    const match = json.response?.find(
+      (f) =>
+        teamsRoughlyMatch(f.teams?.home?.name ?? '', game.home.name) &&
+        teamsRoughlyMatch(f.teams?.away?.name ?? '', game.away.name),
+    );
+    const fixtureId = match?.fixture?.id;
+    if (!fixtureId) return;
+
+    const statsRes = await fetch(
+      `https://v3.football.api-sports.io/fixtures/statistics?fixture=${encodeURIComponent(String(fixtureId))}`,
+      {
+        headers: { 'x-apisports-key': apiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!statsRes.ok) return;
+    const statsJson = (await statsRes.json()) as {
+      response?: Array<{ statistics?: Array<{ type?: string; value?: string | number | null }> }>;
+    };
+    const homeStats = statsJson.response?.[0]?.statistics ?? [];
+    const awayStats = statsJson.response?.[1]?.statistics ?? [];
+    const getVal = (list: typeof homeStats, typeName: string): number | null => {
+      const found = list.find((s) => (s.type ?? '').toLowerCase() === typeName.toLowerCase());
+      if (found?.value === null || found?.value === undefined) return null;
+      return parseNumericStat(String(found.value));
+    };
+
+    const nextStats: EnrichedLiveGameStats = { ...(game.stats ?? {}) };
+    const xgH = getVal(homeStats, 'expected_goals');
+    const xgA = getVal(awayStats, 'expected_goals');
+    if (xgH !== null && xgA !== null) nextStats.liveXg = [xgH, xgA];
+    const possH = getVal(homeStats, 'Ball Possession');
+    const possA = getVal(awayStats, 'Ball Possession');
+    if (!nextStats.possession && possH !== null && possA !== null) nextStats.possession = [possH, possA];
+    const sotH = getVal(homeStats, 'Shots on Goal');
+    const sotA = getVal(awayStats, 'Shots on Goal');
+    if (!nextStats.shotsOnTarget && sotH !== null && sotA !== null) nextStats.shotsOnTarget = [sotH, sotA];
+    const corH = getVal(homeStats, 'Corner Kicks');
+    const corA = getVal(awayStats, 'Corner Kicks');
+    if (!nextStats.corners && corH !== null && corA !== null) nextStats.corners = [corH, corA];
+
+    if (Object.keys(nextStats).length > 0) {
+      game.stats = nextStats;
+      if (!game.sources.includes('api-sports')) game.sources.push('api-sports');
+    }
+  } catch {
+    // Optional enrichment hook: fail silently so ESPN data still renders
+  }
+}
+
+async function enrichWithOddsApi(game: EnrichedLiveGame, apiKey: string): Promise<void> {
+  const oddsSport = ODDS_API_SPORT_MAP[game.league];
+  if (!oddsSport) return;
+  try {
+    const url = `https://api.the-odds-api.com/v4/sports/${encodeURIComponent(oddsSport)}/odds/?apiKey=${encodeURIComponent(apiKey)}&regions=eu,us&markets=h2h,spreads,totals&oddsFormat=decimal`;
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return;
+    const events = (await res.json()) as Array<{
+      home_team?: string;
+      away_team?: string;
+      bookmakers?: Array<{
+        title?: string;
+        markets?: Array<{
+          key?: string;
+          outcomes?: Array<{ name?: string; price?: number; point?: number }>;
+        }>;
+      }>;
+    }>;
+    const match = events.find(
+      (e) =>
+        teamsRoughlyMatch(e.home_team ?? '', game.home.name) &&
+        teamsRoughlyMatch(e.away_team ?? '', game.away.name),
+    );
+    const book = match?.bookmakers?.[0];
+    if (!book?.markets) return;
+
+    const h2h = book.markets.find((m) => m.key === 'h2h')?.outcomes ?? [];
+    const spreads = book.markets.find((m) => m.key === 'spreads')?.outcomes ?? [];
+    const totals = book.markets.find((m) => m.key === 'totals')?.outcomes ?? [];
+
+    const homeML = h2h.find((o) => teamsRoughlyMatch(o.name ?? '', game.home.name))?.price;
+    const awayML = h2h.find((o) => teamsRoughlyMatch(o.name ?? '', game.away.name))?.price;
+    const draw = h2h.find((o) => (o.name ?? '').toLowerCase() === 'draw')?.price;
+
+    const homeSp = spreads.find((o) => teamsRoughlyMatch(o.name ?? '', game.home.name));
+    const awaySp = spreads.find((o) => teamsRoughlyMatch(o.name ?? '', game.away.name));
+    const overTot = totals.find((o) => (o.name ?? '').toLowerCase() === 'over');
+    const underTot = totals.find((o) => (o.name ?? '').toLowerCase() === 'under');
+
+    game.liveOdds = {
+      bookmaker: book.title ?? 'The Odds API',
+      ...(typeof homeML === 'number' ? { homeML } : {}),
+      ...(typeof awayML === 'number' ? { awayML } : {}),
+      ...(typeof draw === 'number' ? { draw } : {}),
+      ...(typeof homeSp?.point === 'number' && typeof homeSp.price === 'number' && typeof awaySp?.price === 'number'
+        ? { spread: { line: homeSp.point, home: homeSp.price, away: awaySp.price } }
+        : {}),
+      ...(typeof overTot?.point === 'number' && typeof overTot.price === 'number' && typeof underTot?.price === 'number'
+        ? { total: { line: overTot.point, over: overTot.price, under: underTot.price } }
+        : {}),
+    };
+    if (!game.sources.includes('odds-api')) game.sources.push('odds-api');
+  } catch {
+    // Optional enrichment hook: fail silently so ESPN data still renders
+  }
+}
+
+const enrichedGameCache = new Map<string, { expiresAt: number; data: EnrichedLiveGame }>();
+
+export async function fetchEnrichedLiveGame(
+  sport: SportKey,
+  league: string,
+  eventId: string,
+  forceRefresh = false,
+): Promise<EnrichedLiveGame> {
+  const leagueMeta = ALLOWED_LEAGUES[sport]?.[league];
+  if (!leagueMeta) {
+    throw new Error(`Unsupported league "${league}" for sport "${sport}".`);
+  }
+  if (!/^\d+$/.test(eventId)) {
+    throw new Error('Invalid eventId parameter.');
+  }
+
+  const cacheKey = `${sport}:${league}:${eventId}`;
+  const now = Date.now();
+  const cached = enrichedGameCache.get(cacheKey);
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+
+  const summaryPath = `/apis/site/v2/sports/${leagueMeta.espnSport}/${league}/summary?event=${encodeURIComponent(eventId)}`;
+  try {
+    const payload = await fetchEspnJson<EspnSummaryPayload>(summaryPath);
+    const enriched = parseEspnSummaryToEnrichedGame(payload, sport, league, eventId);
+
+    const apiSportsKey = process.env.API_SPORTS_KEY?.trim();
+    const oddsApiKey = process.env.ODDS_API_KEY?.trim();
+    const hooks: Promise<void>[] = [];
+    if (apiSportsKey) hooks.push(enrichWithApiSports(enriched, apiSportsKey));
+    if (oddsApiKey) hooks.push(enrichWithOddsApi(enriched, oddsApiKey));
+    if (hooks.length > 0) {
+      await Promise.allSettled(hooks);
+    }
+
+    const ttlMs = enriched.status === 'live' ? 20_000 : 90_000;
+    enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
+    return enriched;
+  } catch (err) {
+    if (cached) return cached.data;
+    throw err;
+  }
+}

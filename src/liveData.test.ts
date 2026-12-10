@@ -11,6 +11,7 @@ import {
   parseEspnNbaRoster,
   parseEspnScoreboard,
   parseEspnStandings,
+  parseEspnSummaryToEnrichedGame,
 } from './liveData.js';
 
 test('parseEspnStandings parses football goals per game and league average', () => {
@@ -311,4 +312,167 @@ test('buildFootballMatchSuggestions and buildBasketballMatchSuggestions rank liv
   assert.equal(bbPicks.length, 1);
   assert.equal(bbPicks[0].sport, 'basketball');
   assert.ok(bbPicks[0].pickLabel.length > 0);
+});
+
+test('parseEspnSummaryToEnrichedGame maps live football stats, events, and odds', () => {
+  const game = parseEspnSummaryToEnrichedGame(
+    {
+      header: {
+        id: '701234',
+        competitions: [
+          {
+            status: { type: { state: 'in', name: 'STATUS_IN_PROGRESS', shortDetail: "67'" } },
+            competitors: [
+              {
+                id: '359',
+                homeAway: 'home',
+                score: '2',
+                linescores: [{ value: 1 }, { value: 1 }],
+                record: [{ summary: '10-2-1' }],
+                team: { id: '359', displayName: 'Arsenal', logos: [{ href: 'https://logo/ars.png' }] },
+              },
+              {
+                id: '363',
+                homeAway: 'away',
+                score: '1',
+                linescores: [{ value: 0 }, { value: 1 }],
+                record: [{ summary: '8-3-2' }],
+                team: { id: '363', displayName: 'Chelsea', logos: [{ href: 'https://logo/che.png' }] },
+              },
+            ],
+          },
+        ],
+      },
+      boxscore: {
+        teams: [
+          {
+            homeAway: 'home',
+            team: { id: '359' },
+            statistics: [
+              { name: 'possessionPct', displayValue: '58' },
+              { name: 'shotsOnTarget', displayValue: '6' },
+              { name: 'wonCorners', displayValue: '7' },
+              { name: 'redCards', displayValue: '0' },
+            ],
+          },
+          {
+            homeAway: 'away',
+            team: { id: '363' },
+            statistics: [
+              { name: 'possessionPct', displayValue: '42' },
+              { name: 'shotsOnTarget', displayValue: '3' },
+              { name: 'wonCorners', displayValue: '4' },
+              { name: 'redCards', displayValue: '1' },
+            ],
+          },
+        ],
+      },
+      keyEvents: [
+        { clock: { displayValue: "61'" }, team: { id: '359' }, shortText: 'Goal! Bukayo Saka' },
+      ],
+      pickcenter: [
+        {
+          provider: { name: 'ESPN Bet' },
+          overUnder: 3.5,
+          overOdds: 110,
+          underOdds: -130,
+          homeTeamOdds: { moneyLine: -250 },
+          awayTeamOdds: { moneyLine: 650 },
+          drawOdds: { moneyLine: 340 },
+        },
+      ],
+    },
+    'football',
+    'eng.1',
+    '701234',
+  );
+
+  assert.equal(game.id, '701234');
+  assert.equal(game.status, 'live');
+  assert.equal(game.clock, "67'");
+  assert.equal(game.home.name, 'Arsenal');
+  assert.deepEqual(game.home.periodScores, [1, 1]);
+  assert.deepEqual(game.stats?.possession, [58, 42]);
+  assert.deepEqual(game.stats?.shotsOnTarget, [6, 3]);
+  assert.deepEqual(game.stats?.corners, [7, 4]);
+  assert.deepEqual(game.stats?.redCards, [0, 1]);
+  assert.equal(game.recentEvents?.[0]?.text, 'Goal! Bukayo Saka');
+  assert.equal(game.liveOdds?.bookmaker, 'ESPN Bet');
+  assert.equal(game.liveOdds?.total?.line, 3.5);
+  assert.deepEqual(game.sources, ['espn']);
+});
+
+test('parseEspnSummaryToEnrichedGame maps live basketball stats, period scores, and plays', () => {
+  const game = parseEspnSummaryToEnrichedGame(
+    {
+      header: {
+        id: '401700001',
+        competitions: [
+          {
+            status: { type: { state: 'in', name: 'STATUS_IN_PROGRESS', shortDetail: '8:25 - 4th' } },
+            competitors: [
+              {
+                id: '2',
+                homeAway: 'home',
+                score: '98',
+                linescores: [{ value: 28 }, { value: 25 }, { value: 29 }, { value: 16 }],
+                record: [{ summary: '20-4' }],
+                team: { id: '2', displayName: 'Boston Celtics', logos: [{ href: 'https://logo/bos.png' }] },
+              },
+              {
+                id: '14',
+                homeAway: 'away',
+                score: '92',
+                linescores: [{ value: 24 }, { value: 27 }, { value: 26 }, { value: 15 }],
+                record: [{ summary: '14-10' }],
+                team: { id: '14', displayName: 'Miami Heat', logos: [{ href: 'https://logo/mia.png' }] },
+              },
+            ],
+          },
+        ],
+      },
+      boxscore: {
+        teams: [
+          {
+            homeAway: 'home',
+            team: { id: '2' },
+            statistics: [
+              { name: 'fieldGoalPct', displayValue: '49.2' },
+              { name: 'threePointFieldGoalPct', displayValue: '38.5' },
+              { name: 'totalRebounds', displayValue: '41' },
+              { name: 'turnovers', displayValue: '9' },
+              { name: 'fouls', displayValue: '15' },
+            ],
+          },
+          {
+            homeAway: 'away',
+            team: { id: '14' },
+            statistics: [
+              { name: 'fieldGoalPct', displayValue: '45.1' },
+              { name: 'threePointFieldGoalPct', displayValue: '33.3' },
+              { name: 'totalRebounds', displayValue: '36' },
+              { name: 'turnovers', displayValue: '12' },
+              { name: 'fouls', displayValue: '18' },
+            ],
+          },
+        ],
+      },
+      plays: [
+        { clock: { displayValue: '8:30' }, period: { number: 4 }, team: { id: '2' }, text: 'Jayson Tatum makes 3pt', scoringPlay: true },
+      ],
+    },
+    'basketball',
+    'nba',
+    '401700001',
+  );
+
+  assert.equal(game.status, 'live');
+  assert.equal(game.clock, '8:25 - 4th');
+  assert.deepEqual(game.home.periodScores, [28, 25, 29, 16]);
+  assert.deepEqual(game.stats?.fgPct, [49.2, 45.1]);
+  assert.deepEqual(game.stats?.threePct, [38.5, 33.3]);
+  assert.deepEqual(game.stats?.rebounds, [41, 36]);
+  assert.deepEqual(game.stats?.turnovers, [9, 12]);
+  assert.deepEqual(game.stats?.fouls, [15, 18]);
+  assert.equal(game.recentEvents?.[0]?.time, 'Q4 8:30');
 });

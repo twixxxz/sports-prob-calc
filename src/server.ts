@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_LEAGUES,
+  fetchEnrichedLiveGame,
   fetchLeagueLiveData,
   fetchNbaPlayerStats,
   fetchNbaPropSuggestions,
@@ -52,6 +53,31 @@ const server = http.createServer(async (req, res) => {
 
   if (urlPath === '/healthz') {
     sendJson(res, 200, { status: 'ok' });
+    return;
+  }
+
+  if (urlPath === '/api/live/enriched') {
+    const sport = parsedUrl.searchParams.get('sport') as SportKey | null;
+    const league = parsedUrl.searchParams.get('league') ?? '';
+    const eventId = parsedUrl.searchParams.get('eventId') ?? '';
+    const refresh = parsedUrl.searchParams.get('refresh') === '1';
+
+    if (!sport || !(sport in ALLOWED_LEAGUES) || !(league in ALLOWED_LEAGUES[sport])) {
+      sendJson(res, 400, { error: 'Invalid sport or league parameter.' });
+      return;
+    }
+    if (!/^\d+$/.test(eventId)) {
+      sendJson(res, 400, { error: 'Invalid eventId parameter.' });
+      return;
+    }
+
+    try {
+      const data = await fetchEnrichedLiveGame(sport, league, eventId, refresh);
+      sendJson(res, 200, data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch enriched live game data.';
+      sendJson(res, 502, { error: message });
+    }
     return;
   }
 
