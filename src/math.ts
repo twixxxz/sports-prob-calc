@@ -1322,6 +1322,160 @@ export function computeTableTennisModel(params: {
   };
 }
 
+export interface TableTennisSingleSetResult {
+  setNumber: number;
+  mode: 'live' | 'advance' | 'completed';
+  p1SetWin: number;
+  p2SetWin: number;
+  expectedTotalPoints: number;
+  expectedMargin: number;
+  p1PointHandicapCover: number;
+  p2PointHandicapCover: number;
+  overTotalPoints: number;
+  underTotalPoints: number;
+  pointHandicapLadder: TableTennisHandicapRow[];
+  totalPointsLadder: TableTennisTotalRow[];
+}
+
+/**
+ * Exact single-set Table Tennis distribution (first to 11, win by 2) for Advance Set betting
+ * (e.g. Set 2 Winner, Set 2 Points Handicap -2.5/+2.5, Set 2 Total Points O/U 18.5).
+ */
+export function computeTableTennisSingleSetMarkets(params: {
+  p1PointProb: number;
+  setNumber: number;
+  pointHandicapLine: number;
+  totalPointsLine: number;
+  isLive?: boolean;
+  completedSets?: number;
+  currentSetP1Pts?: number;
+  currentSetP2Pts?: number;
+}): TableTennisSingleSetResult {
+  const p = Math.max(0.15, Math.min(0.85, params.p1PointProb));
+  const q = 1 - p;
+  const completedSets = params.isLive ? Math.max(0, Math.floor(params.completedSets ?? 0)) : 0;
+  const isThisSetLive = Boolean(params.isLive) && params.setNumber === completedSets + 1;
+  const isCompleted = Boolean(params.isLive) && params.setNumber <= completedSets;
+
+  const startA = isThisSetLive ? Math.max(0, Math.floor(params.currentSetP1Pts ?? 0)) : 0;
+  const startB = isThisSetLive ? Math.max(0, Math.floor(params.currentSetP2Pts ?? 0)) : 0;
+
+  // Forward DP over (a, b) up to 24-24 (captures >99.99% of extended deuce outcomes exactly)
+  const MAX_PT = 24;
+  const states = new Map<string, number>();
+  states.set(`${startA}:${startB}`, 1);
+
+  const terminalScores: Array<{ a: number; b: number; prob: number }> = [];
+
+  for (let step = 0; step < 60 && states.size > 0; step++) {
+    const next = new Map<string, number>();
+    for (const [k, prob] of states.entries()) {
+      if (prob < 1e-11) continue;
+      const [aStr, bStr] = k.split(':');
+      const a = Number(aStr);
+      const b = Number(bStr);
+
+      if ((a >= 11 || b >= 11) && Math.abs(a - b) >= 2) {
+        terminalScores.push({ a, b, prob });
+        continue;
+      }
+      if (a >= MAX_PT || b >= MAX_PT) {
+        // Resolve remaining tail via exact deuce split
+        const denom = p * p + q * q;
+        const pWinTail = (p * p) / denom;
+        terminalScores.push({ a: Math.max(a, b) + 2, b: Math.max(a, b), prob: prob * pWinTail });
+        terminalScores.push({ a: Math.max(a, b), b: Math.max(a, b) + 2, prob: prob * (1 - pWinTail) });
+        continue;
+      }
+
+      const k1 = `${a + 1}:${b}`;
+      const k2 = `${a}:${b + 1}`;
+      next.set(k1, (next.get(k1) ?? 0) + prob * p);
+      next.set(k2, (next.get(k2) ?? 0) + prob * q);
+    }
+    states.clear();
+    for (const [nk, np] of next.entries()) {
+      states.set(nk, np);
+    }
+  }
+
+  let totalMass = 0;
+  let p1SetWin = 0;
+  let expTotal = 0;
+  let expMargin = 0;
+
+  for (const t of terminalScores) {
+    totalMass += t.prob;
+    if (t.a > t.b) p1SetWin += t.prob;
+    expTotal += (t.a + t.b) * t.prob;
+    expMargin += (t.a - t.b) * t.prob;
+  }
+  const norm = totalMass > 0 ? totalMass : 1;
+  p1SetWin /= norm;
+  expTotal /= norm;
+  expMargin /= norm;
+
+  const probHandicapCover = (line: number): number => {
+    let hit = 0;
+    for (const t of terminalScores) {
+      if (t.a - t.b + line > 0) hit += t.prob;
+    }
+    return hit / norm;
+  };
+
+  const probTotalOver = (line: number): number => {
+    let hit = 0;
+    for (const t of terminalScores) {
+      if (t.a + t.b > line) hit += t.prob;
+    }
+    return hit / norm;
+  };
+
+  const p1PointHandicapCover = probHandicapCover(params.pointHandicapLine);
+  const overTotalPoints = probTotalOver(params.totalPointsLine);
+
+  const hcLines = [-4.5, -3.5, -2.5, -1.5, 1.5, 2.5, 3.5];
+  const pointHandicapLadder: TableTennisHandicapRow[] = hcLines.map((p1Line) => {
+    const p1Cov = probHandicapCover(p1Line);
+    const p2Cov = Math.max(0, 1 - p1Cov);
+    return {
+      p1Line,
+      p1CoverProb: p1Cov,
+      p2CoverProb: p2Cov,
+      p1FairOdds: p1Cov > 0.005 ? 1 / p1Cov : null,
+      p2FairOdds: p2Cov > 0.005 ? 1 / p2Cov : null,
+    };
+  });
+
+  const totLines = [16.5, 17.5, 18.5, 19.5, 20.5];
+  const totalPointsLadder: TableTennisTotalRow[] = totLines.map((line) => {
+    const pOver = probTotalOver(line);
+    const pUnder = Math.max(0, 1 - pOver);
+    return {
+      line,
+      overProb: pOver,
+      underProb: pUnder,
+      overFairOdds: pOver > 0.005 ? 1 / pOver : null,
+      underFairOdds: pUnder > 0.005 ? 1 / pUnder : null,
+    };
+  });
+
+  return {
+    setNumber: params.setNumber,
+    mode: isCompleted ? 'completed' : isThisSetLive ? 'live' : 'advance',
+    p1SetWin,
+    p2SetWin: Math.max(0, 1 - p1SetWin),
+    expectedTotalPoints: expTotal,
+    expectedMargin: expMargin,
+    p1PointHandicapCover,
+    p2PointHandicapCover: Math.max(0, 1 - p1PointHandicapCover),
+    overTotalPoints,
+    underTotalPoints: Math.max(0, 1 - overTotalPoints),
+    pointHandicapLadder,
+    totalPointsLadder,
+  };
+}
+
 /**
  * Evaluate a set of mutually exclusive market outcomes against bookmaker decimal odds.
  */

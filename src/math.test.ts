@@ -10,6 +10,7 @@ import {
   computePlayerProp,
   computeTableTennisModel,
   computeTableTennisSetDP,
+  computeTableTennisSingleSetMarkets,
   estimateFootballLambdas,
   estimateTableTennisPointProb,
   evaluateBetBuilder,
@@ -282,4 +283,20 @@ test('computeTableTennisSetDP and computeTableTennisModel compute exact 11-pt wi
   });
   assert.ok(liveBo5.p1MatchWin > 0.94);
   assert.ok(liveBo5.p1CurrentSetWinProb > 0.85);
+
+  // Advance Set 2 while Set 1 is still live (completedSets = 0)
+  const advSet2 = computeTableTennisSingleSetMarkets({
+    p1PointProb: 0.55,
+    setNumber: 2,
+    pointHandicapLine: -2.5,
+    totalPointsLine: 18.5,
+    isLive: true,
+    completedSets: 0,
+    currentSetP1Pts: 7,
+    currentSetP2Pts: 3,
+  });
+  assert.equal(advSet2.mode, 'advance');
+  assert.ok(advSet2.p1SetWin > 0.6 && advSet2.p1SetWin < 0.75);
+  assert.equal(advSet2.pointHandicapLadder.length, 7);
+  assert.equal(advSet2.totalPointsLadder.length, 5);
 });

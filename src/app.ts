@@ -6,6 +6,7 @@ import {
   computeLiveFootballPoisson,
   computePlayerProp,
   computeTableTennisModel,
+  computeTableTennisSingleSetMarkets,
   estimateFootballLambdas,
   estimateTableTennisPointProb,
   evaluateBetBuilder,
@@ -19,6 +20,7 @@ import {
   type NbaPropMarket,
   type PlayerPropResult,
   type TableTennisModelResult,
+  type TableTennisSingleSetResult,
 } from './math.js';
 import type {
   EnrichedLiveGame,
@@ -63,6 +65,7 @@ let ttLiveMode = false;
 let ttAutoRefreshTimer: number | null = null;
 let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
+let ttMarketScope: 'match' | number = 'match';
 
 interface BasketballAdvancePick {
   id: string;
@@ -1947,19 +1950,73 @@ async function loadTableTennisFeed(forceRefresh = false): Promise<void> {
   }
 }
 
-function renderTableTennisHandicapBoard(model: TableTennisModelResult, p1Name: string, p2Name: string): void {
+function renderTableTennisHandicapBoard(
+  model: TableTennisModelResult,
+  singleSet: TableTennisSingleSetResult | null,
+  p1Name: string,
+  p2Name: string,
+): void {
   const board = getEl('tt-handicap-board');
   const curPtsHc = readNum('tt-pts-hc-line');
   const curTot = readNum('tt-total-line');
   board.innerHTML = '';
 
+  const scopeLabel = singleSet
+    ? `Set ${singleSet.setNumber} (${singleSet.mode === 'live' ? 'LIVE' : singleSet.mode === 'completed' ? 'Completed' : 'Advance'})`
+    : model.isLive
+      ? 'Live Full Match'
+      : 'Full Match';
+
+  // If viewing a specific set (e.g. Advance Set 2), show Set Winner (W1 / W2) 2-column row at top
+  if (singleSet) {
+    const winSection = document.createElement('div');
+    winSection.className = 'bb-hc-section';
+    winSection.style.marginBottom = '0.75rem';
+    const winTitle = document.createElement('div');
+    winTitle.className = 'mkt-group-title';
+    winTitle.textContent = `${scopeLabel} — Set Winner (Exact 11-pt DP)`;
+    winSection.appendChild(winTitle);
+
+    const winHeaders = document.createElement('div');
+    winHeaders.className = 'bb-hc-team-headers';
+    winHeaders.innerHTML = `
+      <span class="bb-hc-team-label">${escEnrichedHtml(p1Name)}</span>
+      <span class="bb-hc-team-label">${escEnrichedHtml(p2Name)}</span>
+    `;
+    winSection.appendChild(winHeaders);
+
+    const p1Fair = singleSet.p1SetWin > 0.005 ? 1 / singleSet.p1SetWin : null;
+    const p2Fair = singleSet.p2SetWin > 0.005 ? 1 / singleSet.p2SetWin : null;
+    const winRow = document.createElement('div');
+    winRow.className = 'bb-hc-row';
+    winRow.innerHTML = `
+      <div class="bb-hc-pill" style="cursor:default;">
+        <span class="bb-hc-line">Set ${singleSet.setNumber} W1</span>
+        <span class="bb-hc-right">
+          <span class="bb-hc-prob">${fmtPct(singleSet.p1SetWin)}</span>
+          <span class="bb-hc-odds">${fmtOdds(p1Fair)}</span>
+        </span>
+      </div>
+      <div class="bb-hc-pill" style="cursor:default;">
+        <span class="bb-hc-line">Set ${singleSet.setNumber} W2</span>
+        <span class="bb-hc-right">
+          <span class="bb-hc-prob">${fmtPct(singleSet.p2SetWin)}</span>
+          <span class="bb-hc-odds">${fmtOdds(p2Fair)}</span>
+        </span>
+      </div>
+    `;
+    winSection.appendChild(winRow);
+    board.appendChild(winSection);
+  }
+
+  const hcLadder = singleSet ? singleSet.pointHandicapLadder : model.pointHandicapLadder;
+  const totLadder = singleSet ? singleSet.totalPointsLadder : model.totalPointsLadder;
+
   const hcSection = document.createElement('div');
   hcSection.className = 'bb-hc-section';
   const hcTitle = document.createElement('div');
   hcTitle.className = 'mkt-group-title';
-  hcTitle.textContent = model.isLive
-    ? 'Live Points Handicap (Click any side to select)'
-    : 'Points Handicap (Click any side to select)';
+  hcTitle.textContent = `${scopeLabel} — Points Handicap (Click any side to select)`;
   hcSection.appendChild(hcTitle);
 
   const headers = document.createElement('div');
@@ -1972,7 +2029,7 @@ function renderTableTennisHandicapBoard(model: TableTennisModelResult, p1Name: s
 
   const hcRows = document.createElement('div');
   hcRows.className = 'bb-hc-rows';
-  for (const row of model.pointHandicapLadder) {
+  for (const row of hcLadder) {
     const rowEl = document.createElement('div');
     rowEl.className = 'bb-hc-row';
     const matches = curPtsHc !== null && Math.abs(curPtsHc - row.p1Line) < 0.01;
@@ -2026,12 +2083,12 @@ function renderTableTennisHandicapBoard(model: TableTennisModelResult, p1Name: s
   totSection.style.marginTop = '0.75rem';
   const totTitle = document.createElement('div');
   totTitle.className = 'mkt-group-title';
-  totTitle.textContent = model.isLive ? 'Live Total Match Points (Over / Under)' : 'Total Match Points (Over / Under)';
+  totTitle.textContent = `${scopeLabel} — Total Points (Over / Under)`;
   totSection.appendChild(totTitle);
 
   const totRows = document.createElement('div');
   totRows.className = 'bb-hc-rows';
-  for (const row of model.totalPointsLadder) {
+  for (const row of totLadder) {
     const rowEl = document.createElement('div');
     rowEl.className = 'bb-hc-row';
     const matches = curTot !== null && Math.abs(curTot - row.line) < 0.01;
@@ -2129,13 +2186,42 @@ function updateTableTennis(): void {
     currentSetP2Pts: p2Pts,
   });
 
+  // Show/hide Set 6 & Set 7 tabs for Best-of-7
+  document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
+    const sc = btn.dataset.ttScope;
+    if (sc === '6' || sc === '7') {
+      btn.classList.toggle('hidden', bestOf !== 7);
+    }
+  });
+  if (typeof ttMarketScope === 'number' && ttMarketScope > bestOf) {
+    ttMarketScope = 'match';
+  }
+
+  const singleSet =
+    typeof ttMarketScope === 'number'
+      ? computeTableTennisSingleSetMarkets({
+          p1PointProb,
+          setNumber: ttMarketScope,
+          pointHandicapLine: ptsHcLine,
+          totalPointsLine: totalLine,
+          isLive: ttLiveMode,
+          completedSets: s1 + s2,
+          currentSetP1Pts: p1Pts,
+          currentSetP2Pts: p2Pts,
+        })
+      : null;
+
   const { bankroll, kellyMultiplier } = getBankrollSettings();
-  const livePre = model.isLive ? 'Live ' : '';
+  const livePre = singleSet
+    ? `Set ${singleSet.setNumber} (${singleSet.mode === 'live' ? 'Live' : 'Advance'}) `
+    : model.isLive
+      ? 'Live '
+      : '';
 
   const ml = evaluateMarketGroup(
     [
-      { label: `${livePre}${p1Name} (W1)`, modelProb: model.p1MatchWin, odds: readNum('tt-odds-p1') },
-      { label: `${livePre}${p2Name} (W2)`, modelProb: model.p2MatchWin, odds: readNum('tt-odds-p2') },
+      { label: `${livePre}${p1Name} (W1)`, modelProb: singleSet ? singleSet.p1SetWin : model.p1MatchWin, odds: readNum('tt-odds-p1') },
+      { label: `${livePre}${p2Name} (W2)`, modelProb: singleSet ? singleSet.p2SetWin : model.p2MatchWin, odds: readNum('tt-odds-p2') },
     ],
     bankroll,
     kellyMultiplier,
@@ -2143,21 +2229,31 @@ function updateTableTennis(): void {
 
   const sHc1 = setHcLine >= 0 ? `+${setHcLine}` : `${setHcLine}`;
   const sHc2 = -setHcLine >= 0 ? `+${-setHcLine}` : `${-setHcLine}`;
-  const setHc = evaluateMarketGroup(
-    [
-      { label: `${livePre}${p1Name} Sets (${sHc1})`, modelProb: model.p1SetHandicapCover, odds: readNum('tt-odds-set-p1') },
-      { label: `${livePre}${p2Name} Sets (${sHc2})`, modelProb: model.p2SetHandicapCover, odds: readNum('tt-odds-set-p2') },
-    ],
-    bankroll,
-    kellyMultiplier,
-  );
+  const setHc = singleSet
+    ? { overround: null, rows: [] as MarketEvaluation[] }
+    : evaluateMarketGroup(
+        [
+          { label: `${livePre}${p1Name} Sets (${sHc1})`, modelProb: model.p1SetHandicapCover, odds: readNum('tt-odds-set-p1') },
+          { label: `${livePre}${p2Name} Sets (${sHc2})`, modelProb: model.p2SetHandicapCover, odds: readNum('tt-odds-set-p2') },
+        ],
+        bankroll,
+        kellyMultiplier,
+      );
 
   const pHc1 = ptsHcLine >= 0 ? `+${ptsHcLine}` : `${ptsHcLine}`;
   const pHc2 = -ptsHcLine >= 0 ? `+${-ptsHcLine}` : `${-ptsHcLine}`;
   const ptsHc = evaluateMarketGroup(
     [
-      { label: `${livePre}${p1Name} Pts (${pHc1})`, modelProb: model.p1PointHandicapCover, odds: readNum('tt-odds-pts-p1') },
-      { label: `${livePre}${p2Name} Pts (${pHc2})`, modelProb: model.p2PointHandicapCover, odds: readNum('tt-odds-pts-p2') },
+      {
+        label: `${livePre}${p1Name} Pts (${pHc1})`,
+        modelProb: singleSet ? singleSet.p1PointHandicapCover : model.p1PointHandicapCover,
+        odds: readNum('tt-odds-pts-p1'),
+      },
+      {
+        label: `${livePre}${p2Name} Pts (${pHc2})`,
+        modelProb: singleSet ? singleSet.p2PointHandicapCover : model.p2PointHandicapCover,
+        odds: readNum('tt-odds-pts-p2'),
+      },
     ],
     bankroll,
     kellyMultiplier,
@@ -2165,8 +2261,16 @@ function updateTableTennis(): void {
 
   const tot = evaluateMarketGroup(
     [
-      { label: `${livePre}Over ${totalLine} Pts`, modelProb: model.overTotalPoints, odds: readNum('tt-odds-over') },
-      { label: `${livePre}Under ${totalLine} Pts`, modelProb: model.underTotalPoints, odds: readNum('tt-odds-under') },
+      {
+        label: `${livePre}Over ${totalLine} Pts`,
+        modelProb: singleSet ? singleSet.overTotalPoints : model.overTotalPoints,
+        odds: readNum('tt-odds-over'),
+      },
+      {
+        label: `${livePre}Under ${totalLine} Pts`,
+        modelProb: singleSet ? singleSet.underTotalPoints : model.underTotalPoints,
+        odds: readNum('tt-odds-under'),
+      },
     ],
     bankroll,
     kellyMultiplier,
@@ -2213,7 +2317,7 @@ function updateTableTennis(): void {
     scoresEl.appendChild(div);
   }
 
-  renderTableTennisHandicapBoard(model, p1Name, p2Name);
+  renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
   renderRows(getEl('tt-table-body'), [...ml.rows, ...setHc.rows, ...ptsHc.rows, ...tot.rows]);
 }
 
@@ -4318,6 +4422,33 @@ document.addEventListener('DOMContentLoaded', () => {
     updateTableTennis();
   });
   getSelect('tt-best-of').addEventListener('change', updateTableTennis);
+
+  document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.dataset.ttScope ?? 'match';
+      const nextScope: 'match' | number = raw === 'match' ? 'match' : Number(raw);
+      const wasMatch = ttMarketScope === 'match';
+      ttMarketScope = nextScope;
+      selectedTtHandicapSide = null;
+      selectedTtTotalSide = null;
+
+      document.querySelectorAll<HTMLButtonElement>('#tt-scope-tabs button[data-tt-scope]').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+
+      // Auto-adjust Total Points input between Full Match (~74.5) and Single Set (~18.5)
+      const curTot = readNum('tt-total-line');
+      if (typeof nextScope === 'number' && wasMatch && (curTot === null || curTot > 30)) {
+        getInput('tt-total-line').value = '18.5';
+        getInput('tt-pts-hc-line').value = '-2.5';
+      } else if (nextScope === 'match' && !wasMatch && (curTot === null || curTot <= 30)) {
+        getInput('tt-total-line').value = getSelect('tt-best-of').value === '7' ? '98.5' : '74.5';
+      }
+      updateTableTennis();
+    });
+  });
 
   void loadLiveLeague('football');
   void loadSportPicks('football');
