@@ -3119,6 +3119,7 @@ interface Cached1xBetBasketballEvent {
 }
 
 const oneXBetBasketballEventMap = new Map<string, Cached1xBetBasketballEvent>();
+const oneXBetFallbackEspnLeagueMap = new Map<string, string>();
 
 function extract1xBetBasketballOdds(ev: OneXBetEventRaw): {
   homeDecimal: number | null;
@@ -3312,20 +3313,69 @@ export async function fetch1xBetBasketballLeagueData(_forceRefresh = false): Pro
     }
   }
 
+  // If 1xBet mirrors are blocked by local network/firewall, aggregate all ESPN Basketball leagues so the user still gets 30+ games
+  const espnLeagues = [
+    'nba',
+    'mens-college-basketball',
+    'womens-college-basketball',
+    'nbl',
+    'euroleague',
+    'wnba',
+    'nba-development',
+    'fiba',
+  ] as const;
+
+  const settled = await Promise.allSettled(espnLeagues.map((lg) => fetchLeagueLiveData('basketball', lg, false)));
+  const combinedMatches: LiveMatch[] = [];
+  const combinedTeams = new Map<string, LiveTeamStats>();
+  const seenMatchIds = new Set<string>();
+
+  for (let i = 0; i < settled.length; i++) {
+    const res = settled[i];
+    const lg = espnLeagues[i];
+    if (res.status !== 'fulfilled') continue;
+    const d = res.value;
+    for (const t of d.teams) {
+      if (!combinedTeams.has(t.id)) combinedTeams.set(t.id, t);
+    }
+    for (const m of d.matches) {
+      if (seenMatchIds.has(m.id)) continue;
+      seenMatchIds.add(m.id);
+      oneXBetFallbackEspnLeagueMap.set(m.id, lg);
+      combinedMatches.push({
+        ...m,
+        statusText: `${d.leagueName} • ${m.statusText}`,
+      });
+    }
+  }
+
+  combinedMatches.sort((a, b) => {
+    const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+    return rank(a.state) - rank(b.state);
+  });
+
   return {
     sport: 'basketball',
     league: '1xbet-all',
-    leagueName: '1xBet All Live & Upcoming (Global)',
+    leagueName: 'All Global Basketball (ESPN Fallback — 1xBet blocked on local network)',
     updatedAt: new Date().toISOString(),
-    leagueAvgScored: 84.0,
-    teams: [],
-    matches: [],
+    leagueAvgScored: 88.0,
+    teams: Array.from(combinedTeams.values()),
+    matches: combinedMatches,
   };
 }
 
 async function fetch1xBetBasketballEnrichedGame(eventId: string, forceRefresh = false): Promise<EnrichedLiveGame> {
+  const espnLg = oneXBetFallbackEspnLeagueMap.get(eventId);
+  if (espnLg && !oneXBetBasketballEventMap.has(eventId)) {
+    return fetchEnrichedLiveGame('basketball', espnLg, eventId, forceRefresh);
+  }
   if (forceRefresh || !oneXBetBasketballEventMap.has(eventId)) {
     await fetch1xBetBasketballLeagueData(true);
+  }
+  const espnLgAfter = oneXBetFallbackEspnLeagueMap.get(eventId);
+  if (espnLgAfter && !oneXBetBasketballEventMap.has(eventId)) {
+    return fetchEnrichedLiveGame('basketball', espnLgAfter, eventId, forceRefresh);
   }
   const entry = oneXBetBasketballEventMap.get(eventId);
   if (!entry) {
