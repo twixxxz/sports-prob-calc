@@ -973,6 +973,38 @@ test('buildTableTennisSet2FarmPicks generates Safe Farm (70%+) and Value Farm pi
   assert.ok(safe.pickLabel.includes('Set 2:'), 'Pick label should target Set 2');
   assert.ok(value, 'Expected a Value Farm Set 2 pick');
   assert.ok(value.fairOdds >= 1.5 && value.fairOdds <= 2.2, `Expected Value Farm odds ~1.5-2.2, got ${value.fairOdds}`);
+  assert.equal(safe.momentumTag, 'SET 1 DOMINANCE');
+
+  // Verify LIYAMADO BOUNCE-BACK when pre-game favorite narrowly loses Set 1 (9-11)
+  const bounceFarm = buildTableTennisSet2FarmPicks([
+    {
+      id: 'tt-bounce-1',
+      league: 'Czech Liga Pro',
+      state: 'live',
+      statusText: 'Set 2 • 1–1',
+      startTimePht: null,
+      player1: 'Novak, J.',
+      player2: 'Svoboda, P.',
+      bestOf: 5,
+      setsP1: 0,
+      setsP2: 1,
+      currentSetP1: 1,
+      currentSetP2: 1,
+      setScores: [{ set: 1, p1: 9, p2: 11 }],
+      odds: {
+        p1Win: 1.52,
+        p2Win: 2.45,
+        handicapLine: -2.5,
+        p1HandicapOdds: 1.88,
+        p2HandicapOdds: 1.88,
+        totalLine: 75.5,
+        overOdds: 1.87,
+        underOdds: 1.87,
+      },
+      source: '1xbet',
+    },
+  ]);
+  assert.ok(bounceFarm.some((p) => p.momentumTag === 'LIYAMADO BOUNCE-BACK'));
 });
 
 test('parseEspnSummaryToEnrichedGame includes player shots, rebounds, and free throws in Basketball recentEvents', () => {

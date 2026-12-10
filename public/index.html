@@ -1286,6 +1286,16 @@
               <button type="button" class="btn ghost small" data-expand-all="panel-table-tennis">▾ Expand All</button>
             </div>
           </div>
+          <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; margin-top:0.6rem; padding-top:0.55rem; border-top:1px solid rgba(255,255,255,0.07);">
+            <span class="subtitle" style="margin:0; font-size:0.78rem;">League Filter:</span>
+            <div class="mode-toggle" id="tt-league-filter-bar" role="group" aria-label="Filter Table Tennis by league">
+              <button type="button" class="chip active" data-tt-league="all" aria-pressed="true">All Leagues</button>
+              <button type="button" class="chip" data-tt-league="tt-cup" aria-pressed="false">TT Cup</button>
+              <button type="button" class="chip" data-tt-league="liga-pro" aria-pressed="false">Czech Liga Pro</button>
+              <button type="button" class="chip" data-tt-league="setka" aria-pressed="false">Setka Cup</button>
+              <button type="button" class="chip" data-tt-league="wtt" aria-pressed="false">WTT</button>
+            </div>
+          </div>
         </div>
 
         <!-- TOP LIVE & UPCOMING TABLE TENNIS +EV PICKS -->
@@ -1334,6 +1344,41 @@
             </div>
           </div>
           <div id="tt-farm-body" class="hidden">
+            <!-- FARMVILLE COMPOUNDING / LADDER TRACKER -->
+            <div class="tt-ladder-box" id="tt-farm-ladder">
+              <div class="tt-ladder-top">
+                <div>
+                  <strong>Farmville Compounding Ladder</strong>
+                  <span id="tt-ladder-status" class="badge" style="margin-left:0.45rem;">Step 1 / 4 • P&amp;L ₱0</span>
+                </div>
+                <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                  <button type="button" id="tt-ladder-win" class="btn secondary small">✓ Win (Next Step)</button>
+                  <button type="button" id="tt-ladder-loss" class="btn ghost small">✕ Loss (Reset)</button>
+                  <button type="button" id="tt-ladder-reset" class="btn ghost small">Reset All</button>
+                </div>
+              </div>
+              <div class="tt-ladder-inputs">
+                <label class="field">
+                  <span>Base Stake (₱)</span>
+                  <input id="tt-ladder-stake" type="number" min="10" step="50" value="500" />
+                </label>
+                <label class="field">
+                  <span>Avg Farm Odds</span>
+                  <input id="tt-ladder-odds" type="number" min="1.05" max="3.0" step="0.02" value="1.30" />
+                </label>
+                <label class="field">
+                  <span>Target Steps</span>
+                  <input id="tt-ladder-steps" type="number" min="2" max="8" step="1" value="4" />
+                </label>
+                <label class="field">
+                  <span>Stop-Loss Guard</span>
+                  <input id="tt-ladder-stoploss" type="number" min="1" max="10" step="1" value="2" />
+                </label>
+              </div>
+              <div id="tt-ladder-track" class="tt-ladder-track"></div>
+              <p id="tt-ladder-guard-msg" class="error-msg hidden" style="margin-top:0.45rem;"></p>
+            </div>
+
             <div id="tt-farm-list" class="picks-grid">
               <span class="match-empty">Scanning live Set 1 &amp; upcoming matches for 2nd Set Farmville spots...</span>
             </div>
@@ -1546,6 +1591,21 @@
                 <span id="tt-banner-clock" class="match-state">—</span>
               </div>
               <div id="tt-media-host"></div>
+              <div id="tt-scalper-box" class="tt-scalper-box">
+                <div class="tt-scalper-head">
+                  <div>
+                    <strong>Crunch-Time Deuce / Set-Point Scalper</strong>
+                    <span id="tt-scalper-badge" class="badge" style="margin-left:0.4rem;">Live 8–8 / 9–9 / 10–10</span>
+                  </div>
+                  <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+                    <button type="button" class="btn ghost small" data-tt-sim="8:8">Sim 8–8</button>
+                    <button type="button" class="btn ghost small" data-tt-sim="9:9">Sim 9–9</button>
+                    <button type="button" class="btn ghost small" data-tt-sim="10:9">Sim 10–9</button>
+                    <button type="button" class="btn ghost small" data-tt-sim="10:10">Sim 10–10</button>
+                  </div>
+                </div>
+                <div id="tt-scalper-grid" class="tt-scalper-grid"></div>
+              </div>
               <div id="tt-handicap-board" class="market-board"></div>
               <div class="bb-advance-actions">
                 <span class="section-label" style="margin:0;">Add Pick to Table Tennis Parlay / Bet Builder Slip:</span>

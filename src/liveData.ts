@@ -3626,6 +3626,7 @@ export interface TableTennisSet2FarmPick {
   set1Score: string | null;
   tier: 'safe' | 'value';
   strategyTag: string;
+  momentumTag?: 'DOMINANCE CARRYOVER' | 'LIYAMADO BOUNCE-BACK' | 'SET 1 DOMINANCE' | null;
   pickLabel: string;
   marketGroup: 'Set 2 Safety HC' | 'Set 2 Winner' | 'Set 2 Handicap' | 'Set 2 Total';
   modelProb: number;
@@ -4091,6 +4092,28 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
     const set1Obj = m.setScores.find((s) => s.set === 1);
     const set1Score = set1Obj ? `${set1Obj.p1}–${set1Obj.p2}` : null;
 
+    // Detect Set 1 Momentum & LIYAMADO Bounce-Back patterns for 2nd Set Farmville
+    let momentumTag: TableTennisSet2FarmPick['momentumTag'] = null;
+    const preFavIsP1 = oddsPrior >= 0.5;
+    const hasPreFavorite = Math.abs(oddsPrior - 0.5) >= 0.015;
+    if (set1Obj) {
+      const favS1 = favIsP1 ? set1Obj.p1 : set1Obj.p2;
+      const dogS1 = favIsP1 ? set1Obj.p2 : set1Obj.p1;
+      const preFavS1 = preFavIsP1 ? set1Obj.p1 : set1Obj.p2;
+      const preDogS1 = preFavIsP1 ? set1Obj.p2 : set1Obj.p1;
+      if (favS1 > dogS1 && favS1 - dogS1 >= 4) {
+        momentumTag = 'DOMINANCE CARRYOVER';
+      } else if (hasPreFavorite && preFavS1 < preDogS1 && preDogS1 - preFavS1 <= 3) {
+        momentumTag = 'LIYAMADO BOUNCE-BACK';
+      }
+    } else if (window === 'set1-live') {
+      const favCur = favIsP1 ? m.currentSetP1 : m.currentSetP2;
+      const dogCur = favIsP1 ? m.currentSetP2 : m.currentSetP1;
+      if (favCur - dogCur >= 4) {
+        momentumTag = 'SET 1 DOMINANCE';
+      }
+    }
+
     const set2 = computeTableTennisSingleSetMarkets({
       p1PointProb,
       setNumber: 2,
@@ -4170,6 +4193,7 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         set1Score,
         tier: 'safe',
         strategyTag: bestSafe.strategyTag,
+        momentumTag,
         pickLabel: bestSafe.pickLabel,
         marketGroup: bestSafe.marketGroup,
         modelProb: bestSafe.prob,
@@ -4260,6 +4284,7 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         set1Score,
         tier: 'value',
         strategyTag: bestValue.strategyTag,
+        momentumTag,
         pickLabel: bestValue.pickLabel,
         marketGroup: bestValue.marketGroup,
         modelProb: bestValue.prob,

@@ -71,7 +71,42 @@ let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
 let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
 let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' = 'all';
+let ttLeagueFilter: 'all' | 'tt-cup' | 'liga-pro' | 'setka' | 'wtt' = 'all';
 const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
+const TT_LADDER_STORAGE_KEY = 'sports_prob_calc_tt_farm_ladder_v1';
+
+interface TtMatchSnap {
+  setsP1: number;
+  setsP2: number;
+  p1: number;
+  p2: number;
+  p1Win: number | null;
+  p2Win: number | null;
+  totalLine: number | null;
+}
+const ttPrevMatchSnapshots = new Map<string, TtMatchSnap>();
+const ttMomentumAlerts = new Map<string, string>();
+
+interface TtFarmLadderState {
+  baseStake: number;
+  avgOdds: number;
+  targetSteps: number;
+  stopLossLimit: number;
+  currentStep: number;
+  lossesToday: number;
+  winsToday: number;
+  sessionPnl: number;
+}
+let ttLadderState: TtFarmLadderState = {
+  baseStake: 500,
+  avgOdds: 1.3,
+  targetSteps: 4,
+  stopLossLimit: 2,
+  currentStep: 1,
+  lossesToday: 0,
+  winsToday: 0,
+  sessionPnl: 0,
+};
 let ttBuilderLegs: BetBuilderLeg[] = [];
 let lastTtSnapshot: {
   scopePrefix: string;
@@ -2940,12 +2975,169 @@ function applyTableTennisMatch(m: TableTennisMatch): void {
   updateTableTennis();
 }
 
+function matchesTtLeagueFilter(leagueName: string): boolean {
+  if (ttLeagueFilter === 'all') return true;
+  const lg = leagueName.toLowerCase();
+  if (ttLeagueFilter === 'tt-cup') return lg.includes('tt cup') || lg.includes('tt-cup');
+  if (ttLeagueFilter === 'liga-pro') return lg.includes('liga pro') || lg.includes('czech');
+  if (ttLeagueFilter === 'setka') return lg.includes('setka');
+  if (ttLeagueFilter === 'wtt') return lg.includes('wtt') || lg.includes('star contender') || lg.includes('champions');
+  return true;
+}
+
+function detectTableTennisMomentumAlerts(matches: TableTennisMatch[]): void {
+  for (const m of matches) {
+    if (m.state !== 'live') continue;
+    const prev = ttPrevMatchSnapshots.get(m.id);
+    if (prev && prev.setsP1 === m.setsP1 && prev.setsP2 === m.setsP2) {
+      const d1 = m.currentSetP1 - prev.p1;
+      const d2 = m.currentSetP2 - prev.p2;
+      const net = d1 - d2;
+      const oddsBarelyMoved =
+        prev.p1Win !== null &&
+        m.odds.p1Win !== null &&
+        Math.abs(m.odds.p1Win - prev.p1Win) < 0.03;
+
+      if (d1 >= 3 && d2 === 0) {
+        ttMomentumAlerts.set(m.id, oddsBarelyMoved ? `⚡ P1 ${d1}–0 RUN • LAG +EV` : `⚡ P1 ${d1}–0 RUN`);
+      } else if (d2 >= 3 && d1 === 0) {
+        ttMomentumAlerts.set(m.id, oddsBarelyMoved ? `⚡ P2 ${d2}–0 RUN • LAG +EV` : `⚡ P2 ${d2}–0 RUN`);
+      } else if (Math.abs(net) >= 2 && oddsBarelyMoved) {
+        ttMomentumAlerts.set(m.id, `⚡ ${net > 0 ? 'P1' : 'P2'} SURGE • STALE LINE`);
+      }
+    }
+    ttPrevMatchSnapshots.set(m.id, {
+      setsP1: m.setsP1,
+      setsP2: m.setsP2,
+      p1: m.currentSetP1,
+      p2: m.currentSetP2,
+      p1Win: m.odds.p1Win,
+      p2Win: m.odds.p2Win,
+      totalLine: m.odds.totalLine,
+    });
+  }
+}
+
+function loadTtFarmLadder(): void {
+  try {
+    const raw = window.localStorage.getItem(TT_LADDER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<TtFarmLadderState>;
+    ttLadderState = { ...ttLadderState, ...parsed };
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function saveTtFarmLadder(): void {
+  try {
+    window.localStorage.setItem(TT_LADDER_STORAGE_KEY, JSON.stringify(ttLadderState));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function renderTtFarmLadder(): void {
+  const trackEl = document.getElementById('tt-ladder-track');
+  const statusEl = document.getElementById('tt-ladder-status');
+  const guardEl = document.getElementById('tt-ladder-guard-msg');
+  if (!trackEl || !statusEl || !guardEl) return;
+
+  const base = Math.max(10, ttLadderState.baseStake);
+  const odds = Math.max(1.05, ttLadderState.avgOdds);
+  const steps = Math.max(2, Math.min(8, Math.round(ttLadderState.targetSteps)));
+  const curStep = Math.max(1, Math.min(steps, ttLadderState.currentStep));
+
+  const pnlSign = ttLadderState.sessionPnl >= 0 ? '+' : '';
+  statusEl.textContent = `Step ${curStep} / ${steps} • W ${ttLadderState.winsToday} / L ${ttLadderState.lossesToday} • P&L ${pnlSign}₱${Math.round(ttLadderState.sessionPnl).toLocaleString()}`;
+
+  if (ttLadderState.lossesToday >= ttLadderState.stopLossLimit) {
+    guardEl.textContent = `Stop-Loss Guard Triggered (${ttLadderState.lossesToday}/${ttLadderState.stopLossLimit} losses) — pause farming or click Reset All to start a fresh session.`;
+    guardEl.classList.remove('hidden');
+  } else {
+    guardEl.classList.add('hidden');
+  }
+
+  trackEl.innerHTML = '';
+  let stake = base;
+  for (let i = 1; i <= steps; i += 1) {
+    const payout = stake * odds;
+    const div = document.createElement('div');
+    div.className = `tt-ladder-step${i === curStep ? ' is-active' : i < curStep ? ' is-done' : ''}`;
+    div.innerHTML = `<strong>Step ${i}${i < curStep ? ' ✓' : i === curStep ? ' • NOW' : ''}</strong><div>₱${Math.round(stake).toLocaleString()} → ₱${Math.round(payout).toLocaleString()}</div>`;
+    trackEl.appendChild(div);
+    stake = payout;
+  }
+}
+
+function renderTtCrunchScalper(p1PointProb: number, p1Name: string, p2Name: string, p1Pts: number, p2Pts: number, isLive: boolean): void {
+  const gridEl = document.getElementById('tt-scalper-grid');
+  const badgeEl = document.getElementById('tt-scalper-badge');
+  if (!gridEl || !badgeEl) return;
+
+  const isCrunchLive = isLive && Math.max(p1Pts, p2Pts) >= 7 && Math.abs(p1Pts - p2Pts) <= 3;
+  const evalP1 = isCrunchLive ? p1Pts : 8;
+  const evalP2 = isCrunchLive ? p2Pts : 8;
+  const isSetPoint = Math.max(evalP1, evalP2) >= 10 && Math.abs(evalP1 - evalP2) === 1;
+  const isDeuce = evalP1 >= 10 && evalP1 === evalP2;
+
+  badgeEl.textContent = isCrunchLive
+    ? `${isDeuce ? 'LIVE DEUCE' : isSetPoint ? 'LIVE SET POINT' : 'LIVE CRUNCH'} • ${evalP1}–${evalP2}`
+    : `Preview Mode (${evalP1}–${evalP2}) • Click Sim or switch Live`;
+
+  const setModel = computeTableTennisSingleSetMarkets({
+    p1PointProb,
+    setNumber: 1,
+    pointHandicapLine: -1.5,
+    totalPointsLine: 20.5,
+    isLive: true,
+    completedSets: 0,
+    currentSetP1Pts: evalP1,
+    currentSetP2Pts: evalP2,
+  });
+
+  const pills: Array<{ title: string; prob: number; legLabel: string }> = [
+    { title: `${p1Name} Set Win`, prob: setModel.p1SetWin, legLabel: `Crunch (${evalP1}–${evalP2}) ${p1Name} Set Win` },
+    { title: `${p2Name} Set Win`, prob: setModel.p2SetWin, legLabel: `Crunch (${evalP1}–${evalP2}) ${p2Name} Set Win` },
+  ];
+
+  for (const totLine of [20.5, 21.5, 22.5]) {
+    const row = setModel.totalPointsLadder.find((r) => Math.abs(r.line - totLine) < 0.01);
+    if (!row) continue;
+    pills.push({
+      title: `Over ${totLine} Pts`,
+      prob: row.overProb,
+      legLabel: `Crunch (${evalP1}–${evalP2}) Set Over ${totLine}`,
+    });
+    pills.push({
+      title: `Under ${totLine} Pts`,
+      prob: row.underProb,
+      legLabel: `Crunch (${evalP1}–${evalP2}) Set Under ${totLine}`,
+    });
+  }
+
+  gridEl.innerHTML = '';
+  for (const item of pills) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tt-scalper-pill';
+    const fair = item.prob > 0.005 ? (1 / item.prob).toFixed(2) : '—';
+    btn.innerHTML = `<strong>${item.title}</strong><span>${fmtPct(item.prob)} • Fair ${fair} • + Slip</span>`;
+    btn.addEventListener('click', () => {
+      addTableTennisBuilderLeg(item.legLabel, item.prob);
+    });
+    gridEl.appendChild(btn);
+  }
+}
+
 function renderTableTennisPicks(): void {
   const listEl = document.getElementById('tt-picks-list');
   const statusEl = document.getElementById('tt-picks-status');
   if (!listEl || !statusEl) return;
 
-  const allPicks: TableTennisBetSuggestion[] = ttLiveData?.suggestions ?? [];
+  const allPicks: TableTennisBetSuggestion[] = (ttLiveData?.suggestions ?? []).filter((p) =>
+    matchesTtLeagueFilter(p.league),
+  );
   const evCount = allPicks.filter((p) => p.ev !== null && p.ev > 0).length;
   const liveCount = allPicks.filter((p) => p.state === 'live').length;
   statusEl.textContent =
@@ -2988,11 +3180,13 @@ function renderTableTennisPicks(): void {
         ? `<span class="${p.ev > 0 ? 'pos' : ''}">EV ${fmtSignedPct(p.ev)}</span>`
         : `<span class="pos">Lean ${fmtPct(p.modelProb)}</span>`;
     const kellyHtml = p.kellyPct > 0 ? `<span>Kelly ${p.kellyPct.toFixed(1)}%</span>` : '';
+    const lagAlert = ttMomentumAlerts.get(p.matchId);
+    const lagHtml = lagAlert ? `<span class="tt-lag-pill">${lagAlert}</span>` : '';
     const timeText = p.state === 'live' ? `LIVE • ${p.statusText}` : p.statusText;
 
     card.innerHTML = `
       <div class="pick-card-top">
-        <span class="pick-league-pill">${p.league}</span>
+        <span class="pick-league-pill">${p.league}${lagHtml}</span>
         <span class="pick-verdict-pill ${verdictClass}">${p.verdict}</span>
       </div>
       <div class="pick-matchup">
@@ -3045,7 +3239,9 @@ function renderTableTennisSet2Farm(): void {
   const statusEl = document.getElementById('tt-farm-status');
   if (!listEl || !statusEl) return;
 
-  const allFarm: TableTennisSet2FarmPick[] = ttLiveData?.set2FarmPicks ?? [];
+  const allFarm: TableTennisSet2FarmPick[] = (ttLiveData?.set2FarmPicks ?? []).filter((p) =>
+    matchesTtLeagueFilter(p.league),
+  );
   const safeCount = allFarm.filter((p) => p.tier === 'safe').length;
   const valCount = allFarm.filter((p) => p.tier === 'value').length;
   const set1Count = allFarm.filter((p) => p.window === 'set1-live').length;
@@ -3087,10 +3283,13 @@ function renderTableTennisSet2Farm(): void {
       p.state === 'live'
         ? `<span class="pick-score-badge">S ${p.setsP1}–${p.setsP2} (${p.currentSetP1}–${p.currentSetP2})</span>`
         : '';
+    const momHtml = p.momentumTag ? `<span class="tt-momentum-pill">${p.momentumTag}</span>` : '';
+    const lagAlert = ttMomentumAlerts.get(p.matchId);
+    const lagHtml = lagAlert ? `<span class="tt-lag-pill">${lagAlert}</span>` : '';
 
     card.innerHTML = `
       <div class="pick-card-top">
-        <span class="pick-league-pill">${p.league} • ${p.strategyTag}</span>
+        <span class="pick-league-pill">${p.league} • ${p.strategyTag}${momHtml}${lagHtml}</span>
         <span class="pick-verdict-pill ${tierClass}">${tierLabel}</span>
       </div>
       <div class="pick-matchup">
@@ -3200,7 +3399,7 @@ function applyTableTennisSectionView(view: string): void {
 function renderTableTennisMatches(): void {
   const container = getEl('tt-live-matches');
   container.innerHTML = '';
-  const list = ttLiveData?.matches ?? [];
+  const list = (ttLiveData?.matches ?? []).filter((m) => matchesTtLeagueFilter(m.league));
   const suggestionByMatch = new Map<string, TableTennisBetSuggestion>();
   for (const s of ttLiveData?.suggestions ?? []) {
     suggestionByMatch.set(s.matchId, s);
@@ -3222,8 +3421,10 @@ function renderTableTennisMatches(): void {
         : `${m.player1} vs ${m.player2}`;
     const evPick = suggestionByMatch.get(m.id);
     const evSuffix = evPick && evPick.ev !== null && evPick.ev > 0 ? ` • EV ${fmtSignedPct(evPick.ev)}` : '';
+    const lagAlert = ttMomentumAlerts.get(m.id);
+    const lagSuffix = lagAlert ? ` • ${lagAlert}` : '';
     const stateLabel =
-      (m.state === 'live' ? `LIVE • ${m.statusText}` : `${m.league} • ${m.statusText}`) + evSuffix;
+      (m.state === 'live' ? `LIVE • ${m.statusText}` : `${m.league} • ${m.statusText}`) + evSuffix + lagSuffix;
 
     const labelSpan = document.createElement('span');
     labelSpan.textContent = title;
@@ -3247,6 +3448,7 @@ async function loadTableTennisFeed(forceRefresh = false): Promise<void> {
     const res = await fetch(`/api/table-tennis${forceRefresh ? '?refresh=1' : ''}`);
     const payload = (await res.json()) as TableTennisLiveResponse & { error?: string };
     if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+    detectTableTennisMomentumAlerts(payload.matches);
     ttLiveData = payload;
 
     const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
@@ -3771,6 +3973,7 @@ function updateTableTennis(): void {
   }
 
   renderTableTennisHandicapBoard(model, singleSet, p1Name, p2Name);
+  renderTtCrunchScalper(p1PointProb, p1Name, p2Name, p1Pts, p2Pts, model.isLive);
 
   const scopePrefix = singleSet ? `Set ${singleSet.setNumber}` : 'Match';
   const p1WinProb = singleSet ? singleSet.p1SetWin : model.p1MatchWin;
@@ -6505,6 +6708,88 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTtToggle('tt-ev-body', 'tt-ev-toggle');
   bindTtToggle('tt-farm-body', 'tt-farm-toggle');
   bindTtToggle('tt-matches-body', 'tt-matches-toggle');
+
+  // Table Tennis League Filter chips
+  document.querySelectorAll<HTMLButtonElement>('[data-tt-league]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ttLeagueFilter = (btn.dataset.ttLeague || 'all') as typeof ttLeagueFilter;
+      document.querySelectorAll<HTMLButtonElement>('[data-tt-league]').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      renderTableTennisPicks();
+      renderTableTennisSet2Farm();
+      renderTableTennisMatches();
+    });
+  });
+
+  // Table Tennis Farmville Compounding Ladder bindings
+  loadTtFarmLadder();
+  const ladderStakeEl = document.getElementById('tt-ladder-stake') as HTMLInputElement | null;
+  const ladderOddsEl = document.getElementById('tt-ladder-odds') as HTMLInputElement | null;
+  const ladderStepsEl = document.getElementById('tt-ladder-steps') as HTMLInputElement | null;
+  const ladderStopEl = document.getElementById('tt-ladder-stoploss') as HTMLInputElement | null;
+  if (ladderStakeEl) ladderStakeEl.value = String(ttLadderState.baseStake);
+  if (ladderOddsEl) ladderOddsEl.value = String(ttLadderState.avgOdds);
+  if (ladderStepsEl) ladderStepsEl.value = String(ttLadderState.targetSteps);
+  if (ladderStopEl) ladderStopEl.value = String(ttLadderState.stopLossLimit);
+  renderTtFarmLadder();
+
+  const syncLadderInputs = (): void => {
+    ttLadderState.baseStake = Math.max(10, Number(ladderStakeEl?.value) || 500);
+    ttLadderState.avgOdds = Math.max(1.05, Number(ladderOddsEl?.value) || 1.3);
+    ttLadderState.targetSteps = Math.max(2, Math.min(8, Number(ladderStepsEl?.value) || 4));
+    ttLadderState.stopLossLimit = Math.max(1, Number(ladderStopEl?.value) || 2);
+    saveTtFarmLadder();
+    renderTtFarmLadder();
+  };
+  ladderStakeEl?.addEventListener('input', syncLadderInputs);
+  ladderOddsEl?.addEventListener('input', syncLadderInputs);
+  ladderStepsEl?.addEventListener('input', syncLadderInputs);
+  ladderStopEl?.addEventListener('input', syncLadderInputs);
+
+  document.getElementById('tt-ladder-win')?.addEventListener('click', () => {
+    const curStake = ttLadderState.baseStake * Math.pow(ttLadderState.avgOdds, ttLadderState.currentStep - 1);
+    const profit = curStake * (ttLadderState.avgOdds - 1);
+    ttLadderState.winsToday += 1;
+    ttLadderState.sessionPnl += profit;
+    if (ttLadderState.currentStep >= ttLadderState.targetSteps) {
+      ttLadderState.currentStep = 1; // Completed ladder cycle, bank profit and restart
+    } else {
+      ttLadderState.currentStep += 1;
+    }
+    saveTtFarmLadder();
+    renderTtFarmLadder();
+  });
+
+  document.getElementById('tt-ladder-loss')?.addEventListener('click', () => {
+    ttLadderState.lossesToday += 1;
+    ttLadderState.sessionPnl -= ttLadderState.baseStake;
+    ttLadderState.currentStep = 1;
+    saveTtFarmLadder();
+    renderTtFarmLadder();
+  });
+
+  document.getElementById('tt-ladder-reset')?.addEventListener('click', () => {
+    ttLadderState.currentStep = 1;
+    ttLadderState.winsToday = 0;
+    ttLadderState.lossesToday = 0;
+    ttLadderState.sessionPnl = 0;
+    saveTtFarmLadder();
+    renderTtFarmLadder();
+  });
+
+  // Table Tennis Crunch-Time Scalper Simulator buttons
+  document.querySelectorAll<HTMLButtonElement>('[data-tt-sim]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [aStr, bStr] = (btn.dataset.ttSim || '8:8').split(':');
+      setTableTennisLiveMode(true);
+      getInput('tt-live-p1').value = aStr;
+      getInput('tt-live-p2').value = bStr;
+      updateTableTennis();
+    });
+  });
 
   // Universal Hide/Show toggles + Section View Dropdowns across ALL tabs (Football, Basketball, NBA Props, Table Tennis)
   const applyPanelSectionView = (
