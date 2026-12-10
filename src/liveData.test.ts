@@ -1005,6 +1005,46 @@ test('buildTableTennisSet2FarmPicks generates Safe Farm (70%+) and Value Farm pi
     },
   ]);
   assert.ok(bounceFarm.some((p) => p.momentumTag === 'LIYAMADO BOUNCE-BACK'));
+
+  // Verify Coin-Flip (pre-game 1.87 vs 1.87) and Tilt-Risk (favorite blown out 4-11 in Set 1) flags
+  const riskFarm = buildTableTennisSet2FarmPicks([
+    {
+      id: 'tt-coinflip',
+      league: 'TT Cup',
+      state: 'pre',
+      statusText: '11:00 PM PHT',
+      startTimePht: '11:00 PM PHT',
+      player1: 'Even, A.',
+      player2: 'Even, B.',
+      bestOf: 5,
+      setsP1: 0,
+      setsP2: 0,
+      currentSetP1: 0,
+      currentSetP2: 0,
+      setScores: [],
+      odds: { p1Win: 1.87, p2Win: 1.87, handicapLine: -1.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+      source: '1xbet',
+    },
+    {
+      id: 'tt-tilt',
+      league: 'Setka Cup',
+      state: 'live',
+      statusText: 'Set 2 • 0–0',
+      startTimePht: null,
+      player1: 'Fav, A.',
+      player2: 'Dog, B.',
+      bestOf: 5,
+      setsP1: 0,
+      setsP2: 1,
+      currentSetP1: 0,
+      currentSetP2: 0,
+      setScores: [{ set: 1, p1: 4, p2: 11 }],
+      odds: { p1Win: 1.48, p2Win: 2.55, handicapLine: -3.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+      source: '1xbet',
+    },
+  ]);
+  assert.ok(riskFarm.some((p) => p.matchId === 'tt-coinflip' && p.isCoinFlip === true));
+  assert.ok(riskFarm.some((p) => p.matchId === 'tt-tilt' && p.isTiltRisk === true));
 });
 
 test('parseEspnSummaryToEnrichedGame includes player shots, rebounds, and free throws in Basketball recentEvents', () => {

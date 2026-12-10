@@ -1338,6 +1338,8 @@
                 <button id="tt-farm-value" class="chip" type="button" aria-pressed="false">Value Farm (1.60–2.10)</button>
                 <button id="tt-farm-set1" class="chip" type="button" aria-pressed="false">Set 1 Live → Set 2</button>
               </div>
+              <button id="tt-farm-strict" class="chip active" type="button" aria-pressed="true" title="Auto-hide 50/50 pre-game coin-flips and blowout-tilted Set 1 losers">No Coin-Flips / Tilt: ON</button>
+              <button id="tt-farm-best-double" class="btn secondary small" type="button">+ Best 2-Leg Safe Double</button>
               <span id="tt-farm-status" class="badge">Scanning Set 2 Farm spots...</span>
               <button id="tt-farm-refresh" class="btn ghost small" type="button">Refresh Farm</button>
               <button id="tt-farm-toggle" class="btn ghost small" type="button" aria-expanded="false">▸ Show</button>
@@ -1377,6 +1379,22 @@
               </div>
               <div id="tt-ladder-track" class="tt-ladder-track"></div>
               <p id="tt-ladder-guard-msg" class="error-msg hidden" style="margin-top:0.45rem;"></p>
+            </div>
+
+            <!-- FARMVILLE PICK HISTORY / ROI TRACKER -->
+            <div class="tt-journal-box" id="tt-farm-journal">
+              <div class="tt-ladder-top">
+                <div>
+                  <strong>Farmville ROI Journal</strong>
+                  <span id="tt-journal-summary" class="badge" style="margin-left:0.45rem;">0 picks • 0% WR • ROI 0%</span>
+                </div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" id="tt-journal-toggle" class="btn ghost small" aria-expanded="false">▸ Show Log</button>
+                  <button type="button" id="tt-journal-clear" class="btn ghost small">Clear Journal</button>
+                </div>
+              </div>
+              <div id="tt-journal-breakdown" class="tt-journal-breakdown"></div>
+              <div id="tt-journal-list" class="tt-journal-list hidden"></div>
             </div>
 
             <div id="tt-farm-list" class="picks-grid">

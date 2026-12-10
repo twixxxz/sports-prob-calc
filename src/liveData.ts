@@ -3627,6 +3627,8 @@ export interface TableTennisSet2FarmPick {
   tier: 'safe' | 'value';
   strategyTag: string;
   momentumTag?: 'DOMINANCE CARRYOVER' | 'LIYAMADO BOUNCE-BACK' | 'SET 1 DOMINANCE' | null;
+  isCoinFlip?: boolean;
+  isTiltRisk?: boolean;
   pickLabel: string;
   marketGroup: 'Set 2 Safety HC' | 'Set 2 Winner' | 'Set 2 Handicap' | 'Set 2 Total';
   modelProb: number;
@@ -4096,11 +4098,16 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
     let momentumTag: TableTennisSet2FarmPick['momentumTag'] = null;
     const preFavIsP1 = oddsPrior >= 0.5;
     const hasPreFavorite = Math.abs(oddsPrior - 0.5) >= 0.015;
+    const isCoinFlip = window === 'pre' && !hasPreFavorite;
+    let isTiltRisk = false;
     if (set1Obj) {
       const favS1 = favIsP1 ? set1Obj.p1 : set1Obj.p2;
       const dogS1 = favIsP1 ? set1Obj.p2 : set1Obj.p1;
       const preFavS1 = preFavIsP1 ? set1Obj.p1 : set1Obj.p2;
       const preDogS1 = preFavIsP1 ? set1Obj.p2 : set1Obj.p1;
+      if (hasPreFavorite && preFavS1 < preDogS1 && preDogS1 - preFavS1 >= 6) {
+        isTiltRisk = true;
+      }
       if (favS1 > dogS1 && favS1 - dogS1 >= 4) {
         momentumTag = 'DOMINANCE CARRYOVER';
       } else if (hasPreFavorite && preFavS1 < preDogS1 && preDogS1 - preFavS1 <= 3) {
@@ -4194,6 +4201,8 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         tier: 'safe',
         strategyTag: bestSafe.strategyTag,
         momentumTag,
+        isCoinFlip,
+        isTiltRisk,
         pickLabel: bestSafe.pickLabel,
         marketGroup: bestSafe.marketGroup,
         modelProb: bestSafe.prob,
@@ -4285,6 +4294,8 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         tier: 'value',
         strategyTag: bestValue.strategyTag,
         momentumTag,
+        isCoinFlip,
+        isTiltRisk,
         pickLabel: bestValue.pickLabel,
         marketGroup: bestValue.marketGroup,
         modelProb: bestValue.prob,

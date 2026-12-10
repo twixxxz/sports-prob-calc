@@ -71,9 +71,25 @@ let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
 let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
 let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' = 'all';
+let ttFarmStrictFilter = true;
 let ttLeagueFilter: 'all' | 'tt-cup' | 'liga-pro' | 'setka' | 'wtt' = 'all';
 const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
 const TT_LADDER_STORAGE_KEY = 'sports_prob_calc_tt_farm_ladder_v1';
+const TT_JOURNAL_STORAGE_KEY = 'sports_prob_calc_tt_farm_journal_v1';
+
+interface TtFarmJournalEntry {
+  id: string;
+  ts: string;
+  league: string;
+  strategy: string;
+  tier: 'safe' | 'value';
+  pickLabel: string;
+  odds: number;
+  stake: number;
+  result: 'won' | 'lost';
+  pnl: number;
+}
+let ttFarmJournal: TtFarmJournalEntry[] = [];
 
 interface TtMatchSnap {
   setsP1: number;
@@ -3037,6 +3053,135 @@ function saveTtFarmLadder(): void {
   }
 }
 
+function loadTtFarmJournal(): void {
+  try {
+    const raw = window.localStorage.getItem(TT_JOURNAL_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) ttFarmJournal = parsed as TtFarmJournalEntry[];
+  } catch {
+    ttFarmJournal = [];
+  }
+}
+
+function saveTtFarmJournal(): void {
+  try {
+    window.localStorage.setItem(TT_JOURNAL_STORAGE_KEY, JSON.stringify(ttFarmJournal.slice(0, 120)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function logTtFarmPick(p: TableTennisSet2FarmPick, result: 'won' | 'lost'): void {
+  const stake = Math.max(10, ttLadderState.baseStake);
+  const odds = Math.max(1.05, p.targetMinOdds || p.fairOdds || 1.3);
+  const pnl = result === 'won' ? stake * (odds - 1) : -stake;
+  ttFarmJournal.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ts: new Date().toISOString(),
+    league: p.league,
+    strategy: p.momentumTag || p.strategyTag,
+    tier: p.tier,
+    pickLabel: `${p.player1} vs ${p.player2} • ${p.pickLabel}`,
+    odds,
+    stake,
+    result,
+    pnl,
+  });
+  saveTtFarmJournal();
+  renderTtFarmJournal();
+}
+
+function renderTtFarmJournal(): void {
+  const sumEl = document.getElementById('tt-journal-summary');
+  const bdEl = document.getElementById('tt-journal-breakdown');
+  const listEl = document.getElementById('tt-journal-list');
+  if (!sumEl || !bdEl || !listEl) return;
+
+  const total = ttFarmJournal.length;
+  const wins = ttFarmJournal.filter((e) => e.result === 'won').length;
+  const totalStaked = ttFarmJournal.reduce((a, e) => a + e.stake, 0);
+  const totalPnl = ttFarmJournal.reduce((a, e) => a + e.pnl, 0);
+  const wr = total > 0 ? (wins / total) * 100 : 0;
+  const roi = totalStaked > 0 ? (totalPnl / totalStaked) * 100 : 0;
+  const pnlSign = totalPnl >= 0 ? '+' : '';
+
+  sumEl.textContent =
+    total > 0
+      ? `${total} picks (${wins}W–${total - wins}L) • ${wr.toFixed(0)}% WR • ROI ${roi >= 0 ? '+' : ''}${roi.toFixed(1)}% • ${pnlSign}₱${Math.round(totalPnl).toLocaleString()}`
+      : '0 picks logged • Click ✓ Won / ✕ Lost on any Farmville card';
+
+  bdEl.innerHTML = '';
+  if (total > 0) {
+    const byGroup = new Map<string, { w: number; n: number; pnl: number }>();
+    for (const e of ttFarmJournal) {
+      for (const key of [e.league, e.strategy]) {
+        const cur = byGroup.get(key) ?? { w: 0, n: 0, pnl: 0 };
+        cur.n += 1;
+        if (e.result === 'won') cur.w += 1;
+        cur.pnl += e.pnl;
+        byGroup.set(key, cur);
+      }
+    }
+    const sorted = Array.from(byGroup.entries()).sort((a, b) => b[1].n - a[1].n).slice(0, 8);
+    for (const [label, st] of sorted) {
+      const chip = document.createElement('span');
+      chip.className = `tt-journal-chip${st.pnl > 0 ? ' pos' : st.pnl < 0 ? ' neg' : ''}`;
+      chip.textContent = `${label}: ${st.w}/${st.n} (${st.pnl >= 0 ? '+' : ''}₱${Math.round(st.pnl)})`;
+      bdEl.appendChild(chip);
+    }
+  }
+
+  listEl.innerHTML = '';
+  if (total === 0) {
+    listEl.innerHTML = '<span class="match-empty">No Farmville picks logged yet.</span>';
+    return;
+  }
+  for (const e of ttFarmJournal.slice(0, 12)) {
+    const row = document.createElement('div');
+    row.className = `tt-journal-row ${e.result === 'won' ? 'is-won' : 'is-lost'}`;
+    const pnlTxt = `${e.pnl >= 0 ? '+' : ''}₱${Math.round(e.pnl)}`;
+    row.innerHTML = `<span><strong>${e.result === 'won' ? '✓' : '✕'}</strong> ${e.pickLabel} <span class="muted-text">(${e.league} • @${e.odds.toFixed(2)})</span></span><strong class="${e.pnl >= 0 ? 'pos' : 'neg'}">${pnlTxt}</strong>`;
+    listEl.appendChild(row);
+  }
+}
+
+function loadBestSafeFarmDouble(): void {
+  const pool = (ttLiveData?.set2FarmPicks ?? []).filter(
+    (p) =>
+      p.tier === 'safe' &&
+      p.modelProb >= 0.7 &&
+      matchesTtLeagueFilter(p.league) &&
+      (!ttFarmStrictFilter || (!p.isCoinFlip && !p.isTiltRisk)),
+  );
+  const chosen: TableTennisSet2FarmPick[] = [];
+  const usedMatches = new Set<string>();
+  for (const p of pool) {
+    if (usedMatches.has(p.matchId)) continue;
+    usedMatches.add(p.matchId);
+    chosen.push(p);
+    if (chosen.length >= 2) break;
+  }
+  if (chosen.length === 0) return;
+
+  ttBuilderLegs = chosen.map((p) => ({
+    id: `${Date.now()}-farm2-${p.matchId}`,
+    label: `${p.player1} vs ${p.player2} • ${p.pickLabel}`,
+    modelProb: p.modelProb,
+    singleOdds: p.targetMinOdds,
+  }));
+  saveTtBuilderLegs();
+  const combOdds = chosen.reduce((acc, p) => acc * p.targetMinOdds, 1);
+  getInput('tt-builder-offered-odds').value = combOdds.toFixed(2);
+  updateTableTennisBuilder();
+  const calcGrid = document.getElementById('tt-calculator-grid');
+  if (calcGrid?.classList.contains('hidden')) {
+    getSelect('tt-section-select').value = 'all';
+    applyTableTennisSectionView('all');
+  }
+  getEl('tt-builder-legs-list').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function renderTtFarmLadder(): void {
   const trackEl = document.getElementById('tt-ladder-track');
   const statusEl = document.getElementById('tt-ladder-status');
@@ -3239,16 +3384,23 @@ function renderTableTennisSet2Farm(): void {
   const statusEl = document.getElementById('tt-farm-status');
   if (!listEl || !statusEl) return;
 
-  const allFarm: TableTennisSet2FarmPick[] = (ttLiveData?.set2FarmPicks ?? []).filter((p) =>
+  const leagueScoped: TableTennisSet2FarmPick[] = (ttLiveData?.set2FarmPicks ?? []).filter((p) =>
     matchesTtLeagueFilter(p.league),
   );
+  const hiddenByStrict = leagueScoped.filter((p) => p.isCoinFlip || p.isTiltRisk).length;
+  const allFarm = ttFarmStrictFilter
+    ? leagueScoped.filter((p) => !p.isCoinFlip && !p.isTiltRisk)
+    : leagueScoped;
   const safeCount = allFarm.filter((p) => p.tier === 'safe').length;
   const valCount = allFarm.filter((p) => p.tier === 'value').length;
   const set1Count = allFarm.filter((p) => p.window === 'set1-live').length;
+  const strictSuffix = ttFarmStrictFilter && hiddenByStrict > 0 ? ` • ${hiddenByStrict} coin-flip/tilt hidden` : '';
   statusEl.textContent =
     allFarm.length > 0
-      ? `${safeCount} Safe • ${valCount} Value • ${set1Count} Set 1 Live`
-      : 'No Set 2 Farm spots yet';
+      ? `${safeCount} Safe • ${valCount} Value • ${set1Count} Set 1 Live${strictSuffix}`
+      : hiddenByStrict > 0
+        ? `0 clean spots (${hiddenByStrict} coin-flip/tilt hidden — toggle filter to view)`
+        : 'No Set 2 Farm spots yet';
 
   const filtered = allFarm.filter((p) => {
     if (ttFarmFilter === 'safe') return p.tier === 'safe';
@@ -3310,11 +3462,30 @@ function renderTableTennisSet2Farm(): void {
       <div class="pick-card-foot">
         <span class="pick-time ${p.state === 'live' ? 'live' : ''}">${windowLabel}</span>
         <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+          <button type="button" class="btn ghost small farm-log-win-btn" title="Log as Won in Farmville ROI Journal">✓ Won</button>
+          <button type="button" class="btn ghost small farm-log-loss-btn" title="Log as Lost in Farmville ROI Journal">✕ Lost</button>
           <button type="button" class="btn ghost small farm-add-slip-btn">+ Add to Slip</button>
           <button type="button" class="btn secondary small farm-load-set2-btn">Load Set 2</button>
         </div>
       </div>
     `;
+
+    const logWinBtn = card.querySelector<HTMLButtonElement>('.farm-log-win-btn');
+    logWinBtn?.addEventListener('click', () => {
+      logTtFarmPick(p, 'won');
+      logWinBtn.textContent = 'Logged ✓';
+      setTimeout(() => {
+        logWinBtn.textContent = '✓ Won';
+      }, 1200);
+    });
+    const logLossBtn = card.querySelector<HTMLButtonElement>('.farm-log-loss-btn');
+    logLossBtn?.addEventListener('click', () => {
+      logTtFarmPick(p, 'lost');
+      logLossBtn.textContent = 'Logged';
+      setTimeout(() => {
+        logLossBtn.textContent = '✕ Lost';
+      }, 1200);
+    });
 
     const addSlipBtn = card.querySelector<HTMLButtonElement>('.farm-add-slip-btn');
     addSlipBtn?.addEventListener('click', () => {
@@ -6789,6 +6960,37 @@ document.addEventListener('DOMContentLoaded', () => {
       getInput('tt-live-p2').value = bStr;
       updateTableTennis();
     });
+  });
+
+  // Table Tennis Farmville Strict Filter (Coin-Flip & Tilt Auto-Filter), Best 2-Leg Double & ROI Journal
+  document.getElementById('tt-farm-strict')?.addEventListener('click', (ev) => {
+    ttFarmStrictFilter = !ttFarmStrictFilter;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.classList.toggle('active', ttFarmStrictFilter);
+    btn.setAttribute('aria-pressed', String(ttFarmStrictFilter));
+    btn.textContent = ttFarmStrictFilter ? 'No Coin-Flips / Tilt: ON' : 'No Coin-Flips / Tilt: OFF';
+    renderTableTennisSet2Farm();
+  });
+
+  document.getElementById('tt-farm-best-double')?.addEventListener('click', () => {
+    loadBestSafeFarmDouble();
+  });
+
+  loadTtFarmJournal();
+  renderTtFarmJournal();
+  document.getElementById('tt-journal-toggle')?.addEventListener('click', (ev) => {
+    const listEl = document.getElementById('tt-journal-list');
+    const btn = ev.currentTarget as HTMLButtonElement;
+    if (!listEl) return;
+    const willShow = listEl.classList.contains('hidden');
+    listEl.classList.toggle('hidden', !willShow);
+    btn.setAttribute('aria-expanded', String(willShow));
+    btn.textContent = willShow ? '▾ Hide Log' : '▸ Show Log';
+  });
+  document.getElementById('tt-journal-clear')?.addEventListener('click', () => {
+    ttFarmJournal = [];
+    saveTtFarmJournal();
+    renderTtFarmJournal();
   });
 
   // Universal Hide/Show toggles + Section View Dropdowns across ALL tabs (Football, Basketball, NBA Props, Table Tennis)
