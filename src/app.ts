@@ -5004,11 +5004,11 @@ let statraLastSelection: {
 
 function isPlayerOn1xBetProps(s: NbaPropSuggestion): boolean {
   if (s.l10Total < 3) return false;
-  const avgMin =
-    s.recentGames.length > 0
-      ? s.recentGames.reduce((acc, g) => acc + g.min, 0) / s.recentGames.length
-      : 0;
-  if (avgMin < 18) return false;
+  const games = s.recentGames;
+  const avgMin = games.length > 0 ? games.reduce((acc, g) => acc + g.min, 0) / games.length : 0;
+  const avgPts = games.length > 0 ? games.reduce((acc, g) => acc + g.pts, 0) / games.length : 0;
+  const avgPra = games.length > 0 ? games.reduce((acc, g) => acc + g.pra, 0) / games.length : 0;
+  if (avgMin < 24 || (avgPts < 10.5 && avgPra < 18)) return false;
   const hasAny1xBetNbaLink = nbaMatchesCache.some((m) => Boolean(m.oneXBetUrl));
   if (hasAny1xBetNbaLink) {
     const url = getOneXBetNbaPropsUrl(s.teamId, s.teamName);

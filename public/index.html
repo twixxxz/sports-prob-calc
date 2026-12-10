@@ -778,109 +778,6 @@
             <div id="nba-player-search-results" class="nba-search-dropdown hidden" role="listbox" aria-label="NBA player search results"></div>
           </div>
 
-          <!-- STATRA / REAL-STYLE PLAYER PROPS & PRA BUILDER STUDIO -->
-          <div id="statra-props-studio" class="statra-studio">
-            <div class="statra-topbar">
-              <div class="statra-tabs" role="tablist" aria-label="Statra prop categories">
-                <button type="button" class="statra-tab active" data-statra-tab="popular" aria-selected="true">POPULAR</button>
-                <button type="button" class="statra-tab" data-statra-tab="game" aria-selected="false">GAME</button>
-                <button type="button" class="statra-tab" data-statra-tab="players" aria-selected="false">PLAYERS</button>
-              </div>
-              <span id="statra-status-badge" class="statra-badge">ESPN + NBA CDN Live • Statra Prop View</span>
-            </div>
-
-            <!-- VIEW 1: MARKET HUB -->
-            <div id="statra-hub-view" class="statra-hub">
-              <div id="statra-game-lines" class="statra-game-lines">
-                <div class="statra-line-group">
-                  <div class="statra-line-title">Money Line</div>
-                  <div class="statra-two-col">
-                    <button type="button" id="statra-ml-away" class="statra-btn">Away Team</button>
-                    <button type="button" id="statra-ml-home" class="statra-btn">Home Team</button>
-                  </div>
-                </div>
-                <div class="statra-line-group">
-                  <div class="statra-line-title">Spread</div>
-                  <div class="statra-two-col">
-                    <button type="button" id="statra-sp-away" class="statra-btn">Away +4.5</button>
-                    <button type="button" id="statra-sp-home" class="statra-btn">Home -4.5</button>
-                  </div>
-                </div>
-                <div class="statra-line-group">
-                  <div class="statra-line-title">Points</div>
-                  <div class="statra-two-col">
-                    <button type="button" id="statra-tot-over" class="statra-btn">Over 225.5</button>
-                    <button type="button" id="statra-tot-under" class="statra-btn">Under 225.5</button>
-                  </div>
-                </div>
-              </div>
-
-              <div id="statra-market-grid" class="statra-market-grid">
-                <button type="button" class="statra-tile" data-statra-market="milestones">
-                  <span>Player Props (18+, 20+, 25+...)</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="pts">
-                  <span>Player Points</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="threes">
-                  <span>Player Threes</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="ast">
-                  <span>Player Assists</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="reb">
-                  <span>Player Rebounds</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile is-featured" data-statra-market="pra">
-                  <span>How many player points + assists + rebounds? (PRA)</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="pa">
-                  <span>How many player points + assists? (P+A)</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="pr">
-                  <span>How many player points + rebounds? (P+R)</span>
-                  <span class="statra-plus">+</span>
-                </button>
-                <button type="button" class="statra-tile" data-statra-market="ra">
-                  <span>How many player assists + rebounds? (A+R)</span>
-                  <span class="statra-plus">+</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- VIEW 2: 3-COLUMN INTERACTIVE PICKER -->
-            <div id="statra-picker-view" class="statra-picker hidden">
-              <div class="statra-picker-head">
-                <strong id="statra-picker-title">How many player points + assists + rebounds?</strong>
-                <button type="button" id="statra-picker-close" class="statra-close-btn" aria-label="Back to prop markets">&times;</button>
-              </div>
-              <div id="statra-team-seg" class="statra-seg" role="group" aria-label="Filter players by team">
-                <button type="button" class="statra-seg-btn active" data-team-filter="all">All Players</button>
-                <button type="button" class="statra-seg-btn" data-team-filter="away" id="statra-seg-away">Away</button>
-                <button type="button" class="statra-seg-btn" data-team-filter="home" id="statra-seg-home">Home</button>
-              </div>
-              <div class="statra-3col">
-                <div class="statra-col" id="statra-col-players" aria-label="Players list"></div>
-                <div class="statra-col" id="statra-col-mid" aria-label="Stat or direction"></div>
-                <div class="statra-col" id="statra-col-lines" aria-label="Lines and model odds"></div>
-              </div>
-              <div class="statra-picker-foot">
-                <div id="statra-selection-preview" class="statra-preview">Select a player, direction, and line above.</div>
-                <div style="display:flex; gap:0.55rem; flex-wrap:wrap;">
-                  <button type="button" id="statra-add-selection" class="statra-cta-btn" style="flex:1 1 220px;">Add Selection</button>
-                  <a id="statra-1xbet-link" class="btn ghost" href="https://1xbet-ph-mobi.com/en/line/basketball/13589-nba" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; justify-content:center; white-space:nowrap;">1xBet Props ↗</a>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <!-- PROP LAB PLAYER HEADER -->
           <div id="prop-lab" class="prop-lab-card">
             <div class="prop-lab-markets-bar">
@@ -1203,6 +1100,109 @@
                   <span class="kpi-label">EV % / Suggested Stake</span>
                   <strong id="builder-ev-stake" class="kpi-value">—</strong>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STATRA / REAL-STYLE PLAYER PROPS & PRA BUILDER STUDIO (BOTTOM SECTION) -->
+        <div id="statra-props-studio" class="statra-studio">
+          <div class="statra-topbar">
+            <div class="statra-tabs" role="tablist" aria-label="Statra prop categories">
+              <button type="button" class="statra-tab active" data-statra-tab="popular" aria-selected="true">POPULAR</button>
+              <button type="button" class="statra-tab" data-statra-tab="game" aria-selected="false">GAME</button>
+              <button type="button" class="statra-tab" data-statra-tab="players" aria-selected="false">PLAYERS</button>
+            </div>
+            <span id="statra-status-badge" class="statra-badge">ESPN + NBA CDN Live • Statra Prop View</span>
+          </div>
+
+          <!-- VIEW 1: MARKET HUB -->
+          <div id="statra-hub-view" class="statra-hub">
+            <div id="statra-game-lines" class="statra-game-lines">
+              <div class="statra-line-group">
+                <div class="statra-line-title">Money Line</div>
+                <div class="statra-two-col">
+                  <button type="button" id="statra-ml-away" class="statra-btn">Away Team</button>
+                  <button type="button" id="statra-ml-home" class="statra-btn">Home Team</button>
+                </div>
+              </div>
+              <div class="statra-line-group">
+                <div class="statra-line-title">Spread</div>
+                <div class="statra-two-col">
+                  <button type="button" id="statra-sp-away" class="statra-btn">Away +4.5</button>
+                  <button type="button" id="statra-sp-home" class="statra-btn">Home -4.5</button>
+                </div>
+              </div>
+              <div class="statra-line-group">
+                <div class="statra-line-title">Points</div>
+                <div class="statra-two-col">
+                  <button type="button" id="statra-tot-over" class="statra-btn">Over 225.5</button>
+                  <button type="button" id="statra-tot-under" class="statra-btn">Under 225.5</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="statra-market-grid" class="statra-market-grid">
+              <button type="button" class="statra-tile" data-statra-market="milestones">
+                <span>Player Props (18+, 20+, 25+...)</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="pts">
+                <span>Player Points</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="threes">
+                <span>Player Threes</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="ast">
+                <span>Player Assists</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="reb">
+                <span>Player Rebounds</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile is-featured" data-statra-market="pra">
+                <span>How many player points + assists + rebounds? (PRA)</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="pa">
+                <span>How many player points + assists? (P+A)</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="pr">
+                <span>How many player points + rebounds? (P+R)</span>
+                <span class="statra-plus">+</span>
+              </button>
+              <button type="button" class="statra-tile" data-statra-market="ra">
+                <span>How many player assists + rebounds? (A+R)</span>
+                <span class="statra-plus">+</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- VIEW 2: 3-COLUMN INTERACTIVE PICKER -->
+          <div id="statra-picker-view" class="statra-picker hidden">
+            <div class="statra-picker-head">
+              <strong id="statra-picker-title">How many player points + assists + rebounds?</strong>
+              <button type="button" id="statra-picker-close" class="statra-close-btn" aria-label="Back to prop markets">&times;</button>
+            </div>
+            <div id="statra-team-seg" class="statra-seg" role="group" aria-label="Filter players by team">
+              <button type="button" class="statra-seg-btn active" data-team-filter="all">All Players</button>
+              <button type="button" class="statra-seg-btn" data-team-filter="away" id="statra-seg-away">Away</button>
+              <button type="button" class="statra-seg-btn" data-team-filter="home" id="statra-seg-home">Home</button>
+            </div>
+            <div class="statra-3col">
+              <div class="statra-col" id="statra-col-players" aria-label="Players list"></div>
+              <div class="statra-col" id="statra-col-mid" aria-label="Stat or direction"></div>
+              <div class="statra-col" id="statra-col-lines" aria-label="Lines and model odds"></div>
+            </div>
+            <div class="statra-picker-foot">
+              <div id="statra-selection-preview" class="statra-preview">Select a player, direction, and line above.</div>
+              <div style="display:flex; gap:0.55rem; flex-wrap:wrap;">
+                <button type="button" id="statra-add-selection" class="statra-cta-btn" style="flex:1 1 220px;">Add Selection</button>
+                <a id="statra-1xbet-link" class="btn ghost" href="https://1xbet-ph-mobi.com/en/line/basketball/13589-nba" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; justify-content:center; white-space:nowrap;">1xBet Props ↗</a>
               </div>
             </div>
           </div>

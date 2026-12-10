@@ -1054,11 +1054,11 @@ export function buildSuggestionsFromPlayer(
   stats: NbaPlayerSeasonStats,
 ): NbaPropSuggestion[] {
   const games = stats.recentGames;
-  if (games.length < 3 || stats.min < 18) return [];
+  if (games.length < 3 || stats.min < 24) return [];
   if (player.injuryStatus && /\b(out|doubtful|injured|suspended|inactive)\b/i.test(player.injuryStatus)) {
     return [];
   }
-  if (stats.pts < 6 && stats.reb < 4 && stats.ast < 3) return [];
+  if (stats.pts < 10.5 && stats.pra < 18) return [];
 
   const last5 = games.slice(-5);
   const candidates: Array<{
@@ -1245,10 +1245,133 @@ export async function fetchNbaPropSuggestions(teamIds: string[]): Promise<NbaPro
     }
   }
 
-  all.sort((a, b) => b.edge - a.edge || b.l10HitRate - a.l10HitRate);
-  const top = all.slice(0, 48);
+  // If 1xBet has active player prop markets posted for this NBA matchup, filter strictly to those listed players
+  let filtered = all;
+  try {
+    const teamNames = Array.from(new Set(all.map((s) => s.teamName).filter((n): n is string => Boolean(n))));
+    if (teamNames.length > 0) {
+      const listedNames = await fetchOneXBetNbaPropPlayerNames(teamNames);
+      if (listedNames.size >= 3) {
+        const matched = all.filter((s) => matchesOneXBetPropPlayerName(s.playerName, listedNames));
+        if (matched.length >= 3) {
+          filtered = matched;
+        }
+      }
+    }
+  } catch {
+    // Fall back to starter-tier rotation filter cleanly
+  }
+
+  filtered.sort((a, b) => b.edge - a.edge || b.l10HitRate - a.l10HitRate);
+  const top = filtered.slice(0, 48);
   suggestionsCache.set(cacheKey, { expiresAt: now + 300_000, suggestions: top });
   return top;
+}
+
+const oneXBetNbaPropPlayersCache = new Map<string, { expiresAt: number; names: Set<string> }>();
+
+function normalizePropNameToken(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(jr|sr|ii|iii|iv)\b/g, '')
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchesOneXBetPropPlayerName(playerName: string, listedTokens: Set<string>): boolean {
+  const norm = normalizePropNameToken(playerName);
+  if (!norm) return false;
+  if (listedTokens.has(norm)) return true;
+  const parts = norm.split(' ');
+  const last = parts[parts.length - 1] ?? '';
+  if (last.length >= 4 && listedTokens.has(last)) return true;
+  for (const token of listedTokens) {
+    if (token.includes(norm) || (last.length >= 4 && token.split(' ').includes(last))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function fetchOneXBetNbaPropPlayerNames(teamNames: string[]): Promise<Set<string>> {
+  const names = new Set<string>();
+  const dirItems = await fetchOneXBetSportDirectory('basketball');
+  if (dirItems.length === 0) return names;
+
+  const hit = dirItems.find((it) => {
+    const matchesCount = teamNames.filter(
+      (tn) => teamWordsMatch(tn, it.o1) || teamWordsMatch(tn, it.o2),
+    ).length;
+    return teamNames.length >= 2 ? matchesCount >= 2 : matchesCount >= 1;
+  });
+  if (!hit) return names;
+
+  const urlMatch = hit.url.match(/\/(live|line)\/basketball\/[^/]+\/(\d+)-/i);
+  if (!urlMatch) return names;
+  const feedType = urlMatch[1].toLowerCase() === 'live' ? 'LiveFeed' : 'LineFeed';
+  const eventId = urlMatch[2];
+  const cacheKey = `${feedType}:${eventId}`;
+  const now = Date.now();
+  const cached = oneXBetNbaPropPlayersCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) return cached.names;
+
+  const customBase = process.env.ONEXBET_BASE_URL?.trim().replace(/\/+$/, '');
+  const hosts = customBase ? [customBase, ...ONEXBET_MIRRORS] : [...ONEXBET_MIRRORS];
+
+  for (const host of hosts) {
+    try {
+      const res = await fetch(
+        `${host}/${feedType}/GetGameZip?id=${eventId}&lng=en&isSubGames=true&GroupEvents=true`,
+        {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        Value?: {
+          GE?: Array<{ E?: Array<Array<{ PL?: { N?: string } }>> }>;
+          SG?: Array<{
+            PN?: string;
+            TG?: string;
+            GE?: Array<{ E?: Array<Array<{ PL?: { N?: string } }>> }>;
+          }>;
+        };
+      };
+      const collectGe = (geList?: Array<{ E?: Array<Array<{ PL?: { N?: string } }>> }>): void => {
+        for (const grp of geList ?? []) {
+          for (const row of grp.E ?? []) {
+            for (const item of row ?? []) {
+              const plName = item?.PL?.N?.trim();
+              if (plName && plName.length >= 3) {
+                const tok = normalizePropNameToken(plName);
+                if (tok) {
+                  names.add(tok);
+                  const parts = tok.split(' ');
+                  const last = parts[parts.length - 1];
+                  if (last && last.length >= 4) names.add(last);
+                }
+              }
+            }
+          }
+        }
+      };
+      collectGe(json.Value?.GE);
+      for (const sg of json.Value?.SG ?? []) {
+        collectGe(sg.GE);
+      }
+      if (names.size > 0) {
+        oneXBetNbaPropPlayersCache.set(cacheKey, { expiresAt: now + 60_000, names });
+        return names;
+      }
+    } catch {
+      // Try next mirror
+    }
+  }
+  return names;
 }
 
 export interface GlobalFootballTeamResult extends LiveTeamStats {
