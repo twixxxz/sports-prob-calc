@@ -1006,6 +1006,322 @@ export function computeLiveBasketballModel(params: {
   };
 }
 
+// ============================================================================
+// Table Tennis (Exact 11-Point Win-by-2 Set DP + Best-of-5 / Best-of-7 Match Model)
+// ============================================================================
+
+export interface TableTennisSetScoreProb {
+  p1Sets: number;
+  p2Sets: number;
+  probability: number;
+}
+
+export interface TableTennisHandicapRow {
+  p1Line: number;
+  p1CoverProb: number;
+  p2CoverProb: number;
+  p1FairOdds: number | null;
+  p2FairOdds: number | null;
+}
+
+export interface TableTennisTotalRow {
+  line: number;
+  overProb: number;
+  underProb: number;
+  overFairOdds: number | null;
+  underFairOdds: number | null;
+}
+
+export interface TableTennisModelResult {
+  isLive: boolean;
+  bestOf: 5 | 7;
+  p1PointProb: number;
+  p1SetWinProb: number;
+  p1CurrentSetWinProb: number;
+  p1MatchWin: number;
+  p2MatchWin: number;
+  expectedTotalSets: number;
+  expectedTotalPoints: number;
+  expectedPointMargin: number;
+  p1SetHandicapCover: number;
+  p2SetHandicapCover: number;
+  p1PointHandicapCover: number;
+  p2PointHandicapCover: number;
+  overTotalPoints: number;
+  underTotalPoints: number;
+  setScoreProbs: TableTennisSetScoreProb[];
+  pointHandicapLadder: TableTennisHandicapRow[];
+  totalPointsLadder: TableTennisTotalRow[];
+}
+
+/**
+ * Exact probability, expected remaining points, and expected remaining point margin
+ * for a Table Tennis set (first to 11, win by 2) from score (s1, s2).
+ */
+export function computeTableTennisSetDP(
+  p1PointProb: number,
+  s1 = 0,
+  s2 = 0,
+): { p1Win: number; expRemPoints: number; expRemMargin: number } {
+  const p = Math.max(0.05, Math.min(0.95, p1PointProb));
+  const q = 1 - p;
+
+  // Already finished?
+  if (s1 >= 11 && s1 - s2 >= 2) return { p1Win: 1, expRemPoints: 0, expRemMargin: 0 };
+  if (s2 >= 11 && s2 - s1 >= 2) return { p1Win: 0, expRemPoints: 0, expRemMargin: 0 };
+
+  // At deuce (10-10 or higher tied):
+  // P(win from deuce) = p^2 / (p^2 + q^2)
+  // Expected remaining points from deuce = 2 / (p^2 + q^2)
+  const denom = p * p + q * q;
+  const deuceWin = (p * p) / denom;
+  const deuceExpRemPts = 2 / denom;
+  const deuceExpRemMargin = 2 * deuceWin - 2 * (1 - deuceWin); // +2 if p1 wins, -2 if p2 wins
+
+  // If already in extended deuce (s1 >= 10 && s2 >= 10)
+  if (s1 >= 10 && s2 >= 10) {
+    const diff = s1 - s2;
+    if (diff === 0) return { p1Win: deuceWin, expRemPoints: deuceExpRemPts, expRemMargin: deuceExpRemMargin };
+    if (diff === 1) {
+      // P1 advantage: wins immediately with prob p (+1 pt, +1 margin), else back to deuce (+1 pt, -1 margin)
+      return {
+        p1Win: p + q * deuceWin,
+        expRemPoints: 1 + q * deuceExpRemPts,
+        expRemMargin: p * 1 + q * (-1 + deuceExpRemMargin),
+      };
+    }
+    if (diff === -1) {
+      // P2 advantage
+      return {
+        p1Win: p * deuceWin,
+        expRemPoints: 1 + p * deuceExpRemPts,
+        expRemMargin: p * (1 + deuceExpRemMargin) + q * -1,
+      };
+    }
+  }
+
+  const winMemo = new Map<string, number>();
+  const ptsMemo = new Map<string, number>();
+  const mgnMemo = new Map<string, number>();
+
+  const solve = (a: number, b: number): { w: number; pts: number; mgn: number } => {
+    if (a >= 11 && a - b >= 2) return { w: 1, pts: 0, mgn: 0 };
+    if (b >= 11 && b - a >= 2) return { w: 0, pts: 0, mgn: 0 };
+    if (a >= 10 && b >= 10) {
+      return { w: deuceWin, pts: deuceExpRemPts, mgn: deuceExpRemMargin };
+    }
+    const key = `${a}:${b}`;
+    const cachedW = winMemo.get(key);
+    if (cachedW !== undefined) {
+      return { w: cachedW, pts: ptsMemo.get(key)!, mgn: mgnMemo.get(key)! };
+    }
+    const r1 = solve(a + 1, b);
+    const r2 = solve(a, b + 1);
+    const w = p * r1.w + q * r2.w;
+    const pts = 1 + p * r1.pts + q * r2.pts;
+    const mgn = p * (1 + r1.mgn) + q * (-1 + r2.mgn);
+    winMemo.set(key, w);
+    ptsMemo.set(key, pts);
+    mgnMemo.set(key, mgn);
+    return { w, pts, mgn };
+  };
+
+  const res = solve(Math.max(0, s1), Math.max(0, s2));
+  return { p1Win: res.w, expRemPoints: res.pts, expRemMargin: res.mgn };
+}
+
+/**
+ * Estimate Player 1's per-point win probability from ELO/rating difference or recent win rates.
+ */
+export function estimateTableTennisPointProb(params: {
+  p1Rating?: number | null;
+  p2Rating?: number | null;
+  p1WinRatePct?: number | null;
+  p2WinRatePct?: number | null;
+  directPointProb?: number | null;
+}): number {
+  if (typeof params.directPointProb === 'number' && Number.isFinite(params.directPointProb)) {
+    return Math.max(0.15, Math.min(0.85, params.directPointProb));
+  }
+  // Rating/ELO-based point probability: ~100 ELO ≈ +3.5% per-point edge (~64% Bo5 match win)
+  if (
+    typeof params.p1Rating === 'number' &&
+    typeof params.p2Rating === 'number' &&
+    Number.isFinite(params.p1Rating) &&
+    Number.isFinite(params.p2Rating)
+  ) {
+    const diff = params.p1Rating - params.p2Rating;
+    const eloPointP = 1 / (1 + Math.pow(10, -diff / 1400));
+    return Math.max(0.25, Math.min(0.75, eloPointP));
+  }
+  if (
+    typeof params.p1WinRatePct === 'number' &&
+    typeof params.p2WinRatePct === 'number' &&
+    Number.isFinite(params.p1WinRatePct) &&
+    Number.isFinite(params.p2WinRatePct)
+  ) {
+    const diff = (params.p1WinRatePct - params.p2WinRatePct) / 100;
+    return Math.max(0.3, Math.min(0.7, 0.5 + diff * 0.14));
+  }
+  return 0.5;
+}
+
+/**
+ * Full Table Tennis pre-match & live in-play model (Best of 5 or Best of 7):
+ * computes exact Match Win, Set Score distribution, Set Handicap, Points Handicap ladder, and Total Points ladder.
+ */
+export function computeTableTennisModel(params: {
+  p1PointProb: number;
+  bestOf: 5 | 7;
+  setHandicapLine: number; // e.g., -1.5 sets for Player 1
+  pointHandicapLine: number; // e.g., -4.5 total match points for Player 1
+  totalPointsLine: number; // e.g., 74.5 total match points
+  isLive?: boolean;
+  currentP1Sets?: number;
+  currentP2Sets?: number;
+  currentSetP1Pts?: number;
+  currentSetP2Pts?: number;
+  completedPointsTotal?: number;
+  completedPointMargin?: number;
+}): TableTennisModelResult {
+  const bestOf: 5 | 7 = params.bestOf === 7 ? 7 : 5;
+  const setsToWin = bestOf === 7 ? 4 : 3;
+  const p = Math.max(0.15, Math.min(0.85, params.p1PointProb));
+
+  const freshSet = computeTableTennisSetDP(p, 0, 0);
+  const sWin = freshSet.p1Win;
+  const sLose = 1 - sWin;
+
+  const isLive = Boolean(params.isLive);
+  const curS1 = isLive ? Math.max(0, Math.min(setsToWin, Math.floor(params.currentP1Sets ?? 0))) : 0;
+  const curS2 = isLive ? Math.max(0, Math.min(setsToWin, Math.floor(params.currentP2Sets ?? 0))) : 0;
+  const curP1 = isLive ? Math.max(0, Math.floor(params.currentSetP1Pts ?? 0)) : 0;
+  const curP2 = isLive ? Math.max(0, Math.floor(params.currentSetP2Pts ?? 0)) : 0;
+
+  const curSet = isLive ? computeTableTennisSetDP(p, curP1, curP2) : freshSet;
+
+  // DP over (sets1, sets2) -> distribution of final set scores
+  const finalScoreDist = new Map<string, number>();
+
+  const walkSets = (w1: number, w2: number, prob: number, isFirstPendingSet: boolean): void => {
+    if (prob <= 1e-12) return;
+    if (w1 >= setsToWin || w2 >= setsToWin) {
+      const k = `${w1}-${w2}`;
+      finalScoreDist.set(k, (finalScoreDist.get(k) ?? 0) + prob);
+      return;
+    }
+    const pSet = isFirstPendingSet ? curSet.p1Win : sWin;
+    walkSets(w1 + 1, w2, prob * pSet, false);
+    walkSets(w1, w2 + 1, prob * (1 - pSet), false);
+  };
+
+  walkSets(curS1, curS2, 1, isLive && (curP1 > 0 || curP2 > 0));
+
+  const setScoreProbs: TableTennisSetScoreProb[] = [];
+  let p1MatchWin = 0;
+  let expectedTotalSets = 0;
+  let p1SetHandicapCover = 0;
+
+  for (const [k, prob] of finalScoreDist.entries()) {
+    const [aStr, bStr] = k.split('-');
+    const p1Sets = Number(aStr);
+    const p2Sets = Number(bStr);
+    setScoreProbs.push({ p1Sets, p2Sets, probability: prob });
+    if (p1Sets > p2Sets) p1MatchWin += prob;
+    expectedTotalSets += (p1Sets + p2Sets) * prob;
+    if (p1Sets - p2Sets + params.setHandicapLine > 0) {
+      p1SetHandicapCover += prob;
+    }
+  }
+
+  setScoreProbs.sort((a, b) => b.probability - a.probability);
+
+  // Expected remaining sets after the current active set
+  const completedSets = curS1 + curS2;
+  const matchOver = curS1 >= setsToWin || curS2 >= setsToWin;
+  const hasActiveSet = !matchOver && (isLive ? curP1 > 0 || curP2 > 0 : false);
+
+  const completedTotalPts = isLive
+    ? (params.completedPointsTotal ?? completedSets * freshSet.expRemPoints) + (hasActiveSet ? curP1 + curP2 : 0)
+    : 0;
+  const completedMargin = isLive
+    ? (params.completedPointMargin ?? (curS1 - curS2) * 3.2) + (hasActiveSet ? curP1 - curP2 : 0)
+    : 0;
+
+  const expectedRemainingSetsTotal = Math.max(0, expectedTotalSets - completedSets);
+  const remFullSetsAfterCurrent = hasActiveSet ? Math.max(0, expectedRemainingSetsTotal - 1) : expectedRemainingSetsTotal;
+
+  const expectedTotalPoints = matchOver
+    ? completedTotalPts
+    : completedTotalPts + (hasActiveSet ? curSet.expRemPoints : 0) + remFullSetsAfterCurrent * freshSet.expRemPoints;
+
+  const expectedPointMargin = matchOver
+    ? completedMargin
+    : completedMargin + (hasActiveSet ? curSet.expRemMargin : 0) + remFullSetsAfterCurrent * freshSet.expRemMargin;
+
+  // Variance scales with remaining expected sets (empirical TT std: ~9.5 pts total per 3.8-set Bo5, ~7.2 pts margin)
+  const remFrac = Math.max(0.05, expectedRemainingSetsTotal / (bestOf === 7 ? 5.2 : 3.8));
+  const totalPointsStd = matchOver ? 0.5 : Math.max(2.5, (bestOf === 7 ? 12.5 : 10.5) * Math.sqrt(remFrac));
+  const pointMarginStd = matchOver ? 0.5 : Math.max(2.0, (bestOf === 7 ? 9.5 : 7.8) * Math.sqrt(remFrac));
+
+  const p1PointHandicapCover = 1 - normalCdf((-params.pointHandicapLine - expectedPointMargin) / pointMarginStd);
+  const p2PointHandicapCover = 1 - p1PointHandicapCover;
+  const overTotalPoints = 1 - normalCdf((params.totalPointsLine - expectedTotalPoints) / totalPointsStd);
+  const underTotalPoints = 1 - overTotalPoints;
+
+  // 7-line Points Handicap Ladder in 1-point steps around -expectedPointMargin
+  const centerHc = roundToHalf(-expectedPointMargin);
+  const pointHandicapLadder: TableTennisHandicapRow[] = [-3, -2, -1, 0, 1, 2, 3].map((delta) => {
+    const p1Line = Number((centerHc + delta).toFixed(1));
+    const p1Cover = 1 - normalCdf((-p1Line - expectedPointMargin) / pointMarginStd);
+    const p2Cover = 1 - p1Cover;
+    return {
+      p1Line,
+      p1CoverProb: p1Cover,
+      p2CoverProb: p2Cover,
+      p1FairOdds: p1Cover > 0.005 ? 1 / p1Cover : null,
+      p2FairOdds: p2Cover > 0.005 ? 1 / p2Cover : null,
+    };
+  });
+
+  // 5-line Total Points Ladder in 2-point steps around expectedTotalPoints
+  const centerTot = Math.max(33.5, roundToHalf(expectedTotalPoints));
+  const totalPointsLadder: TableTennisTotalRow[] = [-4, -2, 0, 2, 4].map((delta) => {
+    const line = Number((centerTot + delta).toFixed(1));
+    const pOver = 1 - normalCdf((line - expectedTotalPoints) / totalPointsStd);
+    const pUnder = 1 - pOver;
+    return {
+      line,
+      overProb: pOver,
+      underProb: pUnder,
+      overFairOdds: pOver > 0.005 ? 1 / pOver : null,
+      underFairOdds: pUnder > 0.005 ? 1 / pUnder : null,
+    };
+  });
+
+  return {
+    isLive,
+    bestOf,
+    p1PointProb: p,
+    p1SetWinProb: sWin,
+    p1CurrentSetWinProb: curSet.p1Win,
+    p1MatchWin,
+    p2MatchWin: Math.max(0, 1 - p1MatchWin),
+    expectedTotalSets,
+    expectedTotalPoints,
+    expectedPointMargin,
+    p1SetHandicapCover,
+    p2SetHandicapCover: Math.max(0, 1 - p1SetHandicapCover),
+    p1PointHandicapCover,
+    p2PointHandicapCover,
+    overTotalPoints,
+    underTotalPoints,
+    setScoreProbs,
+    pointHandicapLadder,
+    totalPointsLadder,
+  };
+}
+
 /**
  * Evaluate a set of mutually exclusive market outcomes against bookmaker decimal odds.
  */

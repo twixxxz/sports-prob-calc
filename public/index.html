@@ -36,6 +36,16 @@
               Basketball
             </button>
             <button
+              id="tab-table-tennis"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-table-tennis"
+              type="button"
+            >
+              Table Tennis
+            </button>
+            <button
               id="tab-nba-props"
               class="tab-btn"
               role="tab"
@@ -1057,6 +1067,229 @@
                   <span class="kpi-label">EV % / Suggested Stake</span>
                   <strong id="builder-ev-stake" class="kpi-value">—</strong>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TABLE TENNIS PANEL (1XBET API + EXACT 11-PT WIN-BY-2 DP) -->
+      <section id="panel-table-tennis" class="sport-panel hidden" role="tabpanel" aria-labelledby="tab-table-tennis">
+        <div class="card live-selector-card">
+          <div class="card-header">
+            <div>
+              <h2>1xBet Live &amp; Upcoming Table Tennis</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">TT Cup, Czech Liga Pro, Setka Cup &amp; WTT — exact 11-pt win-by-2 set &amp; match Markov model</p>
+            </div>
+            <div class="live-toolbar">
+              <span id="tt-live-status" class="badge">Loading 1xBet feed...</span>
+              <button id="tt-refresh-live" class="btn ghost small" type="button">Refresh 1xBet</button>
+            </div>
+          </div>
+          <div class="live-matches-wrap" style="margin-top: 0;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
+              <span class="section-label inline-label" style="margin:0;">1xBet Matches (click to load live score &amp; odds):</span>
+              <button id="tt-swap-players" class="btn ghost small" type="button">Swap P1 / P2</button>
+            </div>
+            <div id="tt-live-matches" class="match-strip"></div>
+          </div>
+          <p id="tt-live-notice" class="subtitle hidden" style="margin-top: 0.55rem;"></p>
+        </div>
+
+        <div class="layout-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Match Inputs (Table Tennis)</h2>
+              <div class="mode-toggle" role="group" aria-label="Table Tennis live mode">
+                <button id="tt-mode-pre" class="chip active" type="button" aria-pressed="true">Pre-Game</button>
+                <button id="tt-mode-live" class="chip" type="button" aria-pressed="false">Live In-Play</button>
+              </div>
+            </div>
+
+            <div id="tt-live-inputs" class="form-grid hidden" style="margin-bottom: 0.75rem; padding: 0.65rem; background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 8px;">
+              <label class="field">
+                <span>P1 Sets Won</span>
+                <input id="tt-live-s1" type="number" min="0" max="4" step="1" value="0" />
+              </label>
+              <label class="field">
+                <span>P2 Sets Won</span>
+                <input id="tt-live-s2" type="number" min="0" max="4" step="1" value="0" />
+              </label>
+              <label class="field">
+                <span>Current Set P1 Pts</span>
+                <input id="tt-live-p1" type="number" min="0" max="30" step="1" value="0" />
+              </label>
+              <label class="field">
+                <span>Current Set P2 Pts</span>
+                <input id="tt-live-p2" type="number" min="0" max="30" step="1" value="0" />
+              </label>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Player 1 (Home / Left)</span>
+                <input id="tt-p1-name" type="text" value="Kolesnikov, D." placeholder="Player 1" />
+              </label>
+              <label class="field">
+                <span>Player 2 (Away / Right)</span>
+                <input id="tt-p2-name" type="text" value="Petrov, M." placeholder="Player 2" />
+              </label>
+              <label class="field">
+                <span>Match Format</span>
+                <select id="tt-best-of">
+                  <option value="5" selected>Best of 5 Sets (TT Cup / Liga Pro / Setka)</option>
+                  <option value="7">Best of 7 Sets (WTT / Majors)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Strength Input</span>
+                <select id="tt-strength-mode">
+                  <option value="elo" selected>Player Rating / ELO</option>
+                  <option value="direct">Direct Point Win %</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="tt-elo-fields" class="form-grid" style="margin-top: 0.65rem;">
+              <label class="field">
+                <span>Player 1 Rating (ELO)</span>
+                <input id="tt-p1-elo" type="number" min="100" max="3000" step="5" value="680" />
+              </label>
+              <label class="field">
+                <span>Player 2 Rating (ELO)</span>
+                <input id="tt-p2-elo" type="number" min="100" max="3000" step="5" value="620" />
+              </label>
+            </div>
+
+            <div id="tt-direct-fields" class="form-grid hidden" style="margin-top: 0.65rem;">
+              <label class="field">
+                <span>P1 Point Win % (e.g. 52.5)</span>
+                <input id="tt-p1-point-pct" type="number" min="20" max="80" step="0.5" value="52.5" />
+              </label>
+            </div>
+
+            <h3 class="section-label">1xBet Match Winner (1 / 2)</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Player 1 Win (W1)</span>
+                <input id="tt-odds-p1" type="number" min="1.01" step="0.01" value="1.72" />
+              </label>
+              <label class="field">
+                <span>Player 2 Win (W2)</span>
+                <input id="tt-odds-p2" type="number" min="1.01" step="0.01" value="2.08" />
+              </label>
+            </div>
+
+            <h3 class="section-label">1xBet Set Handicap, Points Handicap &amp; Total</h3>
+            <div class="form-grid three-col">
+              <label class="field">
+                <span>P1 Set Handicap</span>
+                <input id="tt-set-hc-line" type="number" step="0.5" value="-1.5" />
+              </label>
+              <label class="field">
+                <span>P1 Set HC Odds</span>
+                <input id="tt-odds-set-p1" type="number" min="1.01" step="0.01" value="2.25" />
+              </label>
+              <label class="field">
+                <span>P2 Set HC Odds</span>
+                <input id="tt-odds-set-p2" type="number" min="1.01" step="0.01" value="1.58" />
+              </label>
+            </div>
+
+            <div class="form-grid three-col" style="margin-top: 0.6rem;">
+              <label class="field">
+                <span>P1 Points Handicap</span>
+                <input id="tt-pts-hc-line" type="number" step="0.5" value="-2.5" />
+              </label>
+              <label class="field">
+                <span>P1 Pts HC Odds</span>
+                <input id="tt-odds-pts-p1" type="number" min="1.01" step="0.01" value="1.88" />
+              </label>
+              <label class="field">
+                <span>P2 Pts HC Odds</span>
+                <input id="tt-odds-pts-p2" type="number" min="1.01" step="0.01" value="1.88" />
+              </label>
+            </div>
+
+            <div class="form-grid three-col" style="margin-top: 0.6rem;">
+              <label class="field">
+                <span>Total Points Line</span>
+                <input id="tt-total-line" type="number" min="30" max="160" step="0.5" value="74.5" />
+              </label>
+              <label class="field">
+                <span>Over Odds</span>
+                <input id="tt-odds-over" type="number" min="1.01" step="0.01" value="1.87" />
+              </label>
+              <label class="field">
+                <span>Under Odds</span>
+                <input id="tt-odds-under" type="number" min="1.01" step="0.01" value="1.87" />
+              </label>
+            </div>
+            <p id="tt-error" class="error-msg hidden" role="alert"></p>
+          </div>
+
+          <div class="results-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>Model Projection (Table Tennis)</h2>
+                <span id="tt-overround" class="badge">W1/W2 Margin: —</span>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi">
+                  <span class="kpi-label">Match Win (P1 / P2)</span>
+                  <strong id="tt-match-win" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Set Win (Fresh / Live)</span>
+                  <strong id="tt-set-win" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Proj Total Pts / Margin</span>
+                  <strong id="tt-proj-pts" class="kpi-value">—</strong>
+                </div>
+              </div>
+              <h3 class="section-label">Exact Set Score Probabilities</h3>
+              <div id="tt-set-scores" class="scoreline-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Live Points Handicap &amp; Total Points (Click to Select)</h2>
+                <div class="live-toolbar">
+                  <button id="tt-auto-refresh" class="chip" type="button" aria-pressed="false">Live Auto-Update 15s: OFF</button>
+                  <span id="tt-live-badge" class="badge">Pre-Game</span>
+                </div>
+              </div>
+              <div id="tt-live-match-banner" class="live-match-banner hidden">
+                <div class="live-match-teams">
+                  <strong id="tt-banner-players">—</strong>
+                  <span id="tt-banner-score" class="live-score-pill hidden">0 – 0</span>
+                </div>
+                <span id="tt-banner-clock" class="match-state">—</span>
+              </div>
+              <div id="tt-handicap-board" class="market-board"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>1xBet Odds &amp; Expected Value</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Market</th>
+                      <th>Odds</th>
+                      <th>Implied</th>
+                      <th>No-Vig</th>
+                      <th>Model</th>
+                      <th>Edge</th>
+                      <th>EV</th>
+                      <th>Stake</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tt-table-body"></tbody>
+                </table>
               </div>
             </div>
           </div>

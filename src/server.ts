@@ -10,6 +10,7 @@ import {
   fetchNbaPropSuggestions,
   fetchNbaRoster,
   fetchSportBetSuggestions,
+  fetchTableTennisLiveData,
   groupPropSuggestionsByTeam,
   searchAllFootballTeams,
   searchAllNbaPlayers,
@@ -53,6 +54,18 @@ const server = http.createServer(async (req, res) => {
 
   if (urlPath === '/healthz') {
     sendJson(res, 200, { status: 'ok' });
+    return;
+  }
+
+  if (urlPath === '/api/table-tennis') {
+    const refresh = parsedUrl.searchParams.get('refresh') === '1';
+    try {
+      const data = await fetchTableTennisLiveData(refresh);
+      sendJson(res, 200, data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch Table Tennis data.';
+      sendJson(res, 502, { error: message });
+    }
     return;
   }
 

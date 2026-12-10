@@ -5,7 +5,9 @@ import {
   computeLiveBasketballModel,
   computeLiveFootballPoisson,
   computePlayerProp,
+  computeTableTennisModel,
   estimateFootballLambdas,
+  estimateTableTennisPointProb,
   evaluateBetBuilder,
   evaluateFootballCorrelatedSlip,
   evaluateMarketGroup,
@@ -16,6 +18,7 @@ import {
   type MarketEvaluation,
   type NbaPropMarket,
   type PlayerPropResult,
+  type TableTennisModelResult,
 } from './math.js';
 import type {
   EnrichedLiveGame,
@@ -31,9 +34,11 @@ import type {
   NbaTeamPropGroup,
   SportBetSuggestion,
   SportKey,
+  TableTennisLiveResponse,
+  TableTennisMatch,
 } from './liveData.js';
 
-type ActiveTab = SportKey | 'nba-props';
+type ActiveTab = SportKey | 'table-tennis' | 'nba-props';
 type FootballMode = 'avg' | 'xg';
 type FootballMarketTab = 'ft' | '1h' | '2h' | 'htft';
 
@@ -50,6 +55,14 @@ let lastBasketballModel: LiveBasketballModelResult | null = null;
 let bbQuickPickNextSide: 'home' | 'away' = 'home';
 let selectedBbHandicapSide: 'home' | 'away' | null = null;
 let selectedBbTotalSide: 'over' | 'under' | null = null;
+
+// Table Tennis state
+let ttLiveData: TableTennisLiveResponse | null = null;
+let selectedTtMatch: TableTennisMatch | null = null;
+let ttLiveMode = false;
+let ttAutoRefreshTimer: number | null = null;
+let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
+let selectedTtTotalSide: 'over' | 'under' | null = null;
 
 interface BasketballAdvancePick {
   id: string;
@@ -1731,11 +1744,437 @@ function renderBasketballAdvancePicks(): void {
   }
 }
 
+function setTableTennisLiveMode(live: boolean): void {
+  ttLiveMode = live;
+  getEl('tt-mode-live').classList.toggle('active', live);
+  getEl('tt-mode-live').setAttribute('aria-pressed', String(live));
+  getEl('tt-mode-pre').classList.toggle('active', !live);
+  getEl('tt-mode-pre').setAttribute('aria-pressed', String(!live));
+  getEl('tt-live-inputs').classList.toggle('hidden', !live);
+}
+
+function setTableTennisAutoRefresh(enabled: boolean): void {
+  const btn = getEl('tt-auto-refresh');
+  if (ttAutoRefreshTimer !== null) {
+    window.clearInterval(ttAutoRefreshTimer);
+    ttAutoRefreshTimer = null;
+  }
+  if (enabled) {
+    btn.classList.add('active');
+    btn.setAttribute('aria-pressed', 'true');
+    btn.textContent = 'Live Auto-Update 15s: ON';
+    ttAutoRefreshTimer = window.setInterval(() => {
+      if (activeTab === 'table-tennis') {
+        void loadTableTennisFeed(true);
+      }
+    }, 15_000);
+  } else {
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = 'Live Auto-Update 15s: OFF';
+  }
+}
+
+function applyTableTennisMatch(m: TableTennisMatch): void {
+  selectedTtMatch = m;
+  getInput('tt-p1-name').value = m.player1;
+  getInput('tt-p2-name').value = m.player2;
+  getSelect('tt-best-of').value = String(m.bestOf);
+
+  if (m.odds.p1Win) getInput('tt-odds-p1').value = m.odds.p1Win.toFixed(2);
+  if (m.odds.p2Win) getInput('tt-odds-p2').value = m.odds.p2Win.toFixed(2);
+  if (m.odds.handicapLine !== null) getInput('tt-pts-hc-line').value = String(m.odds.handicapLine);
+  if (m.odds.p1HandicapOdds) getInput('tt-odds-pts-p1').value = m.odds.p1HandicapOdds.toFixed(2);
+  if (m.odds.p2HandicapOdds) getInput('tt-odds-pts-p2').value = m.odds.p2HandicapOdds.toFixed(2);
+  if (m.odds.totalLine !== null) getInput('tt-total-line').value = String(m.odds.totalLine);
+  if (m.odds.overOdds) getInput('tt-odds-over').value = m.odds.overOdds.toFixed(2);
+  if (m.odds.underOdds) getInput('tt-odds-under').value = m.odds.underOdds.toFixed(2);
+
+  // Calibrate baseline ELO from pre-match/live odds if available so model aligns sensibly
+  if (m.odds.p1Win && m.odds.p2Win && m.state === 'pre') {
+    const imp1 = 1 / m.odds.p1Win;
+    const imp2 = 1 / m.odds.p2Win;
+    const fairP1 = imp1 / (imp1 + imp2);
+    const impliedDiff = Math.round(Math.log10(fairP1 / Math.max(0.05, 1 - fairP1)) * 420);
+    getInput('tt-p1-elo').value = String(Math.max(300, Math.min(2500, 650 + Math.round(impliedDiff / 2))));
+    getInput('tt-p2-elo').value = String(Math.max(300, Math.min(2500, 650 - Math.round(impliedDiff / 2))));
+  }
+
+  if (m.state === 'live') {
+    getInput('tt-live-s1').value = String(m.setsP1);
+    getInput('tt-live-s2').value = String(m.setsP2);
+    getInput('tt-live-p1').value = String(m.currentSetP1);
+    getInput('tt-live-p2').value = String(m.currentSetP2);
+    setTableTennisLiveMode(true);
+    if (ttAutoRefreshTimer === null) {
+      setTableTennisAutoRefresh(true);
+    }
+  } else {
+    setTableTennisLiveMode(false);
+  }
+  renderTableTennisMatches();
+  updateTableTennis();
+}
+
+function renderTableTennisMatches(): void {
+  const container = getEl('tt-live-matches');
+  container.innerHTML = '';
+  const list = ttLiveData?.matches ?? [];
+  if (list.length === 0) {
+    container.innerHTML = '<span class="match-empty">No 1xBet Table Tennis matches loaded — enter players and odds manually below.</span>';
+    return;
+  }
+
+  for (const m of list.slice(0, 16)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'match-pill';
+    if (selectedTtMatch?.id === m.id) btn.classList.add('active');
+
+    const title =
+      m.state === 'live'
+        ? `${m.player1} ${m.setsP1}–${m.setsP2} ${m.player2}`
+        : `${m.player1} vs ${m.player2}`;
+    const stateLabel = m.state === 'live' ? `LIVE • ${m.statusText}` : `${m.league} • ${m.statusText}`;
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = title;
+    const stateSpan = document.createElement('span');
+    stateSpan.className = m.state === 'live' ? 'match-state live' : 'match-state';
+    stateSpan.textContent = stateLabel;
+
+    btn.appendChild(labelSpan);
+    btn.appendChild(stateSpan);
+    btn.addEventListener('click', () => applyTableTennisMatch(m));
+    container.appendChild(btn);
+  }
+}
+
+async function loadTableTennisFeed(forceRefresh = false): Promise<void> {
+  const statusEl = getEl('tt-live-status');
+  const noticeEl = getEl('tt-live-notice');
+  statusEl.textContent = 'Loading 1xBet Table Tennis...';
+
+  try {
+    const res = await fetch(`/api/table-tennis${forceRefresh ? '?refresh=1' : ''}`);
+    const payload = (await res.json()) as TableTennisLiveResponse & { error?: string };
+    if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+    ttLiveData = payload;
+
+    const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
+      timeZone: 'Asia/Manila',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    statusEl.textContent =
+      payload.source === '1xbet'
+        ? `1xBet Live (${payload.liveCount} live / ${payload.matches.length} total) • ${timeStr} PHT`
+        : `Preset Mode (${payload.matches.length} matchups) • ${timeStr} PHT`;
+
+    if (payload.notice) {
+      noticeEl.textContent = payload.notice;
+      noticeEl.classList.remove('hidden');
+    } else {
+      noticeEl.classList.add('hidden');
+    }
+
+    const prevId = selectedTtMatch?.id;
+    const refreshedMatch =
+      (prevId ? payload.matches.find((m) => m.id === prevId) : null) ??
+      payload.matches.find((m) => m.state === 'live') ??
+      payload.matches[0] ??
+      null;
+
+    if (refreshedMatch && (prevId === refreshedMatch.id || !selectedTtMatch)) {
+      applyTableTennisMatch(refreshedMatch);
+    } else {
+      renderTableTennisMatches();
+    }
+  } catch (err) {
+    statusEl.textContent = '1xBet feed unavailable';
+    noticeEl.textContent = err instanceof Error ? err.message : 'Unable to fetch 1xBet Table Tennis feed.';
+    noticeEl.classList.remove('hidden');
+  }
+}
+
+function renderTableTennisHandicapBoard(model: TableTennisModelResult, p1Name: string, p2Name: string): void {
+  const board = getEl('tt-handicap-board');
+  const curPtsHc = readNum('tt-pts-hc-line');
+  const curTot = readNum('tt-total-line');
+  board.innerHTML = '';
+
+  const hcSection = document.createElement('div');
+  hcSection.className = 'bb-hc-section';
+  const hcTitle = document.createElement('div');
+  hcTitle.className = 'mkt-group-title';
+  hcTitle.textContent = model.isLive
+    ? 'Live Points Handicap (Click any side to select)'
+    : 'Points Handicap (Click any side to select)';
+  hcSection.appendChild(hcTitle);
+
+  const headers = document.createElement('div');
+  headers.className = 'bb-hc-team-headers';
+  headers.innerHTML = `
+    <span class="bb-hc-team-label">${escEnrichedHtml(p1Name)}</span>
+    <span class="bb-hc-team-label">${escEnrichedHtml(p2Name)}</span>
+  `;
+  hcSection.appendChild(headers);
+
+  const hcRows = document.createElement('div');
+  hcRows.className = 'bb-hc-rows';
+  for (const row of model.pointHandicapLadder) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'bb-hc-row';
+    const matches = curPtsHc !== null && Math.abs(curPtsHc - row.p1Line) < 0.01;
+    const p1Sel = matches && selectedTtHandicapSide === 'p1';
+    const p2Sel = matches && selectedTtHandicapSide === 'p2';
+    const s1 = row.p1Line > 0 ? '+' : '';
+    const p2Line = -row.p1Line;
+    const s2 = p2Line > 0 ? '+' : '';
+
+    const b1 = document.createElement('button');
+    b1.type = 'button';
+    b1.className = `bb-hc-pill${p1Sel ? ' selected' : ''}`;
+    b1.innerHTML = `
+      <span class="bb-hc-line">(${s1}${row.p1Line.toFixed(1)})</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(row.p1CoverProb)}</span>
+        <span class="bb-hc-odds">${fmtOdds(row.p1FairOdds)}</span>
+      </span>
+    `;
+    b1.addEventListener('click', () => {
+      selectedTtHandicapSide = 'p1';
+      getInput('tt-pts-hc-line').value = row.p1Line.toFixed(1);
+      updateTableTennis();
+    });
+
+    const b2 = document.createElement('button');
+    b2.type = 'button';
+    b2.className = `bb-hc-pill${p2Sel ? ' selected' : ''}`;
+    b2.innerHTML = `
+      <span class="bb-hc-line">(${s2}${p2Line.toFixed(1)})</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(row.p2CoverProb)}</span>
+        <span class="bb-hc-odds">${fmtOdds(row.p2FairOdds)}</span>
+      </span>
+    `;
+    b2.addEventListener('click', () => {
+      selectedTtHandicapSide = 'p2';
+      getInput('tt-pts-hc-line').value = row.p1Line.toFixed(1);
+      updateTableTennis();
+    });
+
+    rowEl.appendChild(b1);
+    rowEl.appendChild(b2);
+    hcRows.appendChild(rowEl);
+  }
+  hcSection.appendChild(hcRows);
+  board.appendChild(hcSection);
+
+  const totSection = document.createElement('div');
+  totSection.className = 'bb-hc-section';
+  totSection.style.marginTop = '0.75rem';
+  const totTitle = document.createElement('div');
+  totTitle.className = 'mkt-group-title';
+  totTitle.textContent = model.isLive ? 'Live Total Match Points (Over / Under)' : 'Total Match Points (Over / Under)';
+  totSection.appendChild(totTitle);
+
+  const totRows = document.createElement('div');
+  totRows.className = 'bb-hc-rows';
+  for (const row of model.totalPointsLadder) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'bb-hc-row';
+    const matches = curTot !== null && Math.abs(curTot - row.line) < 0.01;
+    const oSel = matches && selectedTtTotalSide === 'over';
+    const uSel = matches && selectedTtTotalSide === 'under';
+
+    const ob = document.createElement('button');
+    ob.type = 'button';
+    ob.className = `bb-hc-pill${oSel ? ' selected' : ''}`;
+    ob.innerHTML = `
+      <span class="bb-hc-line">Over (${row.line.toFixed(1)})</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(row.overProb)}</span>
+        <span class="bb-hc-odds">${fmtOdds(row.overFairOdds)}</span>
+      </span>
+    `;
+    ob.addEventListener('click', () => {
+      selectedTtTotalSide = 'over';
+      getInput('tt-total-line').value = row.line.toFixed(1);
+      updateTableTennis();
+    });
+
+    const ub = document.createElement('button');
+    ub.type = 'button';
+    ub.className = `bb-hc-pill${uSel ? ' selected' : ''}`;
+    ub.innerHTML = `
+      <span class="bb-hc-line">Under (${row.line.toFixed(1)})</span>
+      <span class="bb-hc-right">
+        <span class="bb-hc-prob">${fmtPct(row.underProb)}</span>
+        <span class="bb-hc-odds">${fmtOdds(row.underFairOdds)}</span>
+      </span>
+    `;
+    ub.addEventListener('click', () => {
+      selectedTtTotalSide = 'under';
+      getInput('tt-total-line').value = row.line.toFixed(1);
+      updateTableTennis();
+    });
+
+    rowEl.appendChild(ob);
+    rowEl.appendChild(ub);
+    totRows.appendChild(rowEl);
+  }
+  totSection.appendChild(totRows);
+  board.appendChild(totSection);
+}
+
+function updateTableTennis(): void {
+  const errorEl = getEl('tt-error');
+  errorEl.classList.add('hidden');
+  errorEl.textContent = '';
+
+  const p1Name = getInput('tt-p1-name').value.trim() || 'Player 1';
+  const p2Name = getInput('tt-p2-name').value.trim() || 'Player 2';
+  const bestOf: 5 | 7 = getSelect('tt-best-of').value === '7' ? 7 : 5;
+  const strengthMode = getSelect('tt-strength-mode').value;
+  const setHcLine = readNum('tt-set-hc-line') ?? -1.5;
+  const ptsHcLine = readNum('tt-pts-hc-line') ?? -2.5;
+  const totalLine = readNum('tt-total-line') ?? 74.5;
+
+  let p1PointProb = 0.5;
+  if (strengthMode === 'direct') {
+    const pct = readNum('tt-p1-point-pct');
+    if (pct === null || pct < 15 || pct > 85) {
+      errorEl.textContent = 'Enter a valid Player 1 point win % between 15 and 85.';
+      errorEl.classList.remove('hidden');
+      return;
+    }
+    p1PointProb = estimateTableTennisPointProb({ directPointProb: pct / 100 });
+  } else {
+    const elo1 = readNum('tt-p1-elo');
+    const elo2 = readNum('tt-p2-elo');
+    if (elo1 === null || elo2 === null) {
+      errorEl.textContent = 'Enter valid Player 1 and Player 2 ratings (ELO).';
+      errorEl.classList.remove('hidden');
+      return;
+    }
+    p1PointProb = estimateTableTennisPointProb({ p1Rating: elo1, p2Rating: elo2 });
+  }
+
+  const s1 = readNum('tt-live-s1') ?? 0;
+  const s2 = readNum('tt-live-s2') ?? 0;
+  const p1Pts = readNum('tt-live-p1') ?? 0;
+  const p2Pts = readNum('tt-live-p2') ?? 0;
+
+  const model = computeTableTennisModel({
+    p1PointProb,
+    bestOf,
+    setHandicapLine: setHcLine,
+    pointHandicapLine: ptsHcLine,
+    totalPointsLine: totalLine,
+    isLive: ttLiveMode,
+    currentP1Sets: s1,
+    currentP2Sets: s2,
+    currentSetP1Pts: p1Pts,
+    currentSetP2Pts: p2Pts,
+  });
+
+  const { bankroll, kellyMultiplier } = getBankrollSettings();
+  const livePre = model.isLive ? 'Live ' : '';
+
+  const ml = evaluateMarketGroup(
+    [
+      { label: `${livePre}${p1Name} (W1)`, modelProb: model.p1MatchWin, odds: readNum('tt-odds-p1') },
+      { label: `${livePre}${p2Name} (W2)`, modelProb: model.p2MatchWin, odds: readNum('tt-odds-p2') },
+    ],
+    bankroll,
+    kellyMultiplier,
+  );
+
+  const sHc1 = setHcLine >= 0 ? `+${setHcLine}` : `${setHcLine}`;
+  const sHc2 = -setHcLine >= 0 ? `+${-setHcLine}` : `${-setHcLine}`;
+  const setHc = evaluateMarketGroup(
+    [
+      { label: `${livePre}${p1Name} Sets (${sHc1})`, modelProb: model.p1SetHandicapCover, odds: readNum('tt-odds-set-p1') },
+      { label: `${livePre}${p2Name} Sets (${sHc2})`, modelProb: model.p2SetHandicapCover, odds: readNum('tt-odds-set-p2') },
+    ],
+    bankroll,
+    kellyMultiplier,
+  );
+
+  const pHc1 = ptsHcLine >= 0 ? `+${ptsHcLine}` : `${ptsHcLine}`;
+  const pHc2 = -ptsHcLine >= 0 ? `+${-ptsHcLine}` : `${-ptsHcLine}`;
+  const ptsHc = evaluateMarketGroup(
+    [
+      { label: `${livePre}${p1Name} Pts (${pHc1})`, modelProb: model.p1PointHandicapCover, odds: readNum('tt-odds-pts-p1') },
+      { label: `${livePre}${p2Name} Pts (${pHc2})`, modelProb: model.p2PointHandicapCover, odds: readNum('tt-odds-pts-p2') },
+    ],
+    bankroll,
+    kellyMultiplier,
+  );
+
+  const tot = evaluateMarketGroup(
+    [
+      { label: `${livePre}Over ${totalLine} Pts`, modelProb: model.overTotalPoints, odds: readNum('tt-odds-over') },
+      { label: `${livePre}Under ${totalLine} Pts`, modelProb: model.underTotalPoints, odds: readNum('tt-odds-under') },
+    ],
+    bankroll,
+    kellyMultiplier,
+  );
+
+  getEl('tt-match-win').textContent = `${fmtPct(model.p1MatchWin)} / ${fmtPct(model.p2MatchWin)}`;
+  getEl('tt-set-win').textContent = model.isLive
+    ? `${fmtPct(model.p1SetWinProb)} / Cur ${fmtPct(model.p1CurrentSetWinProb)}`
+    : `${fmtPct(model.p1SetWinProb)} (Pt ${fmtPct(model.p1PointProb)})`;
+  const mgnSign = model.expectedPointMargin > 0 ? '+' : '';
+  getEl('tt-proj-pts').textContent = `${model.expectedTotalPoints.toFixed(1)} pts (P1 ${mgnSign}${model.expectedPointMargin.toFixed(1)})`;
+  getEl('tt-overround').textContent =
+    ml.overround !== null ? `W1/W2 Margin: ${(ml.overround * 100).toFixed(2)}%` : 'W1/W2 Margin: —';
+  getEl('tt-live-badge').textContent = model.isLive
+    ? `LIVE • Sets ${s1}–${s2} (${p1Pts}–${p2Pts})`
+    : `Bo${bestOf} • Pre-Game`;
+
+  const banner = getEl('tt-live-match-banner');
+  const scorePill = getEl('tt-banner-score');
+  const clockEl = getEl('tt-banner-clock');
+  if (model.isLive || selectedTtMatch) {
+    getEl('tt-banner-players').textContent = `${p1Name} vs ${p2Name}`;
+    if (model.isLive) {
+      scorePill.textContent = `Sets ${s1}–${s2} • Cur ${p1Pts}–${p2Pts}`;
+      scorePill.classList.remove('hidden');
+      clockEl.textContent = selectedTtMatch?.state === 'live' ? `LIVE • ${selectedTtMatch.league}` : 'LIVE IN-PLAY';
+      clockEl.classList.add('live');
+    } else {
+      scorePill.classList.add('hidden');
+      clockEl.textContent = selectedTtMatch ? `${selectedTtMatch.league} • ${selectedTtMatch.statusText}` : 'Pre-Game';
+      clockEl.classList.remove('live');
+    }
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+
+  const scoresEl = getEl('tt-set-scores');
+  scoresEl.innerHTML = '';
+  for (const s of model.setScoreProbs.slice(0, 6)) {
+    const div = document.createElement('div');
+    div.className = 'scoreline-pill';
+    div.innerHTML = `<strong>${s.p1Sets} – ${s.p2Sets}</strong><span>${fmtPct(s.probability)}</span>`;
+    scoresEl.appendChild(div);
+  }
+
+  renderTableTennisHandicapBoard(model, p1Name, p2Name);
+  renderRows(getEl('tt-table-body'), [...ml.rows, ...setHc.rows, ...ptsHc.rows, ...tot.rows]);
+}
+
 function updateActive(): void {
   if (activeTab === 'football') {
     updateFootball();
   } else if (activeTab === 'basketball') {
     updateBasketball();
+  } else if (activeTab === 'table-tennis') {
+    updateTableTennis();
   } else {
     updateNbaProp();
     updateBetBuilder();
@@ -1747,6 +2186,7 @@ function switchTab(tab: ActiveTab): void {
   const tabs: Array<{ key: ActiveTab; btnId: string; panelId: string }> = [
     { key: 'football', btnId: 'tab-football', panelId: 'panel-football' },
     { key: 'basketball', btnId: 'tab-basketball', panelId: 'panel-basketball' },
+    { key: 'table-tennis', btnId: 'tab-table-tennis', panelId: 'panel-table-tennis' },
     { key: 'nba-props', btnId: 'tab-nba-props', panelId: 'panel-nba-props' },
   ];
   for (const t of tabs) {
@@ -1762,6 +2202,10 @@ function switchTab(tab: ActiveTab): void {
     }
     if (!sportPicksState[tab].loaded) {
       void loadSportPicks(tab);
+    }
+  } else if (tab === 'table-tennis') {
+    if (!ttLiveData) {
+      void loadTableTennisFeed();
     }
   } else if (tab === 'nba-props' && nbaTeamsCache.length === 0) {
     void loadNbaPropTeams();
@@ -3436,6 +3880,7 @@ if (typeof document !== 'undefined') {
 document.addEventListener('DOMContentLoaded', () => {
   getEl('tab-football').addEventListener('click', () => switchTab('football'));
   getEl('tab-basketball').addEventListener('click', () => switchTab('basketball'));
+  getEl('tab-table-tennis').addEventListener('click', () => switchTab('table-tennis'));
   getEl('tab-nba-props').addEventListener('click', () => switchTab('nba-props'));
   getEl('fb-mode-avg').addEventListener('click', () => switchFootballMode('avg'));
   getEl('fb-mode-xg').addEventListener('click', () => switchFootballMode('xg'));
@@ -3785,8 +4230,46 @@ document.addEventListener('DOMContentLoaded', () => {
 
   updateFootball();
   updateBasketball();
+  updateTableTennis();
   updateNbaProp();
   updateBetBuilder();
+
+  // Table Tennis event bindings
+  getEl('tt-refresh-live').addEventListener('click', () => void loadTableTennisFeed(true));
+  getEl('tt-mode-pre').addEventListener('click', () => {
+    setTableTennisLiveMode(false);
+    updateTableTennis();
+  });
+  getEl('tt-mode-live').addEventListener('click', () => {
+    setTableTennisLiveMode(true);
+    updateTableTennis();
+  });
+  getEl('tt-auto-refresh').addEventListener('click', () => {
+    const next = ttAutoRefreshTimer === null;
+    setTableTennisAutoRefresh(next);
+    if (next) void loadTableTennisFeed(true);
+  });
+  getEl('tt-swap-players').addEventListener('click', () => {
+    const n1 = getInput('tt-p1-name').value;
+    getInput('tt-p1-name').value = getInput('tt-p2-name').value;
+    getInput('tt-p2-name').value = n1;
+    const e1 = getInput('tt-p1-elo').value;
+    getInput('tt-p1-elo').value = getInput('tt-p2-elo').value;
+    getInput('tt-p2-elo').value = e1;
+    const o1 = getInput('tt-odds-p1').value;
+    getInput('tt-odds-p1').value = getInput('tt-odds-p2').value;
+    getInput('tt-odds-p2').value = o1;
+    selectedTtMatch = null;
+    updateTableTennis();
+  });
+  getSelect('tt-strength-mode').addEventListener('change', () => {
+    const isDirect = getSelect('tt-strength-mode').value === 'direct';
+    getEl('tt-elo-fields').classList.toggle('hidden', isDirect);
+    getEl('tt-direct-fields').classList.toggle('hidden', !isDirect);
+    updateTableTennis();
+  });
+  getSelect('tt-best-of').addEventListener('change', updateTableTennis);
+
   void loadLiveLeague('football');
   void loadSportPicks('football');
 });

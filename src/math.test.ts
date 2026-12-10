@@ -8,7 +8,10 @@ import {
   computeLiveBasketballModel,
   computeLiveFootballPoisson,
   computePlayerProp,
+  computeTableTennisModel,
+  computeTableTennisSetDP,
   estimateFootballLambdas,
+  estimateTableTennisPointProb,
   evaluateBetBuilder,
   evaluateFootballCorrelatedSlip,
   evaluateMarketGroup,
@@ -238,4 +241,45 @@ test('computeLiveBasketballModel conditions handicap and totals on live score an
   assert.ok(live.liveMarginStd < 11.5);
   assert.equal(live.handicapLadder.length, 7);
   assert.equal(live.totalLadder.length, 5);
+});
+
+test('computeTableTennisSetDP and computeTableTennisModel compute exact 11-pt win-by-2 and live Bo5 odds', () => {
+  const even = computeTableTennisSetDP(0.5, 0, 0);
+  assert.ok(Math.abs(even.p1Win - 0.5) < 1e-6);
+  assert.ok(even.expRemPoints > 17 && even.expRemPoints < 20);
+
+  // Advantage at 10-8 in a set should strongly favor P1
+  const lead = computeTableTennisSetDP(0.5, 10, 8);
+  assert.ok(lead.p1Win > 0.8);
+
+  const p = estimateTableTennisPointProb({ p1Rating: 680, p2Rating: 580 });
+  assert.ok(p > 0.52 && p < 0.62);
+
+  const bo5 = computeTableTennisModel({
+    p1PointProb: p,
+    bestOf: 5,
+    setHandicapLine: -1.5,
+    pointHandicapLine: -4.5,
+    totalPointsLine: 74.5,
+  });
+  assert.ok(bo5.p1MatchWin > 0.6);
+  assert.ok(Math.abs(bo5.p1MatchWin + bo5.p2MatchWin - 1) < 1e-6);
+  assert.equal(bo5.pointHandicapLadder.length, 7);
+  assert.equal(bo5.totalPointsLadder.length, 5);
+
+  // Live 2-0 sets, 8-4 in 3rd set -> very high match win prob
+  const liveBo5 = computeTableTennisModel({
+    p1PointProb: 0.52,
+    bestOf: 5,
+    setHandicapLine: -1.5,
+    pointHandicapLine: -6.5,
+    totalPointsLine: 68.5,
+    isLive: true,
+    currentP1Sets: 2,
+    currentP2Sets: 0,
+    currentSetP1Pts: 8,
+    currentSetP2Pts: 4,
+  });
+  assert.ok(liveBo5.p1MatchWin > 0.94);
+  assert.ok(liveBo5.p1CurrentSetWinProb > 0.85);
 });

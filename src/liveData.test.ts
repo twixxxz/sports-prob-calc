@@ -9,6 +9,7 @@ import {
   groupPropSuggestionsByTeam,
   parseApiSportsBasketballEnrichedGame,
   parseApiSportsBasketballGames,
+  parse1xBetTableTennisFeed,
   parseEspnNbaGameLog,
   parseEspnNbaPlayerStats,
   parseEspnNbaRoster,
@@ -478,6 +479,51 @@ test('parseEspnSummaryToEnrichedGame maps live basketball stats, period scores, 
   assert.deepEqual(game.stats?.turnovers, [9, 12]);
   assert.deepEqual(game.stats?.fouls, [15, 18]);
   assert.equal(game.recentEvents?.[0]?.time, 'Q4 8:30');
+});
+
+test('parse1xBetTableTennisFeed parses live 1xBet sets, current set points, and handicap/total odds', () => {
+  const matches = parse1xBetTableTennisFeed(
+    {
+      Success: true,
+      Value: [
+        {
+          I: 55123456,
+          LE: 'TT Cup',
+          O1E: 'Ivanov, A.',
+          O2E: 'Smirnov, V.',
+          SC: {
+            CP: 3,
+            FS: { S1: 1, S2: 1 },
+            PS: [
+              { Key: 1, Value: { S1: 11, S2: 8 } },
+              { Key: 2, Value: { S1: 9, S2: 11 } },
+              { Key: 3, Value: { S1: 7, S2: 5 } },
+            ],
+          },
+          E: [
+            { T: 1, C: 1.65 },
+            { T: 3, C: 2.18 },
+            { T: 7, P: -2.5, C: 1.9 },
+            { T: 8, P: 2.5, C: 1.85 },
+            { T: 9, P: 74.5, C: 1.88 },
+            { T: 10, P: 74.5, C: 1.86 },
+          ],
+        },
+      ],
+    },
+    'live',
+  );
+
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].player1, 'Ivanov, A.');
+  assert.equal(matches[0].setsP1, 1);
+  assert.equal(matches[0].setsP2, 1);
+  assert.equal(matches[0].currentSetP1, 7);
+  assert.equal(matches[0].currentSetP2, 5);
+  assert.equal(matches[0].odds.p1Win, 1.65);
+  assert.equal(matches[0].odds.handicapLine, -2.5);
+  assert.equal(matches[0].odds.totalLine, 74.5);
+  assert.equal(matches[0].bestOf, 5);
 });
 
 test('PBA, KBL, and JBL leagues load full team directories and parse API-Sports games', async () => {

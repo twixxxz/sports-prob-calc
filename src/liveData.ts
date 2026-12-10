@@ -2397,3 +2397,313 @@ async function fetchAsianBasketballLeagueData(
     matches,
   };
 }
+
+// ============================================================================
+// Table Tennis (1xBet LiveFeed & LineFeed API — sports=10)
+// ============================================================================
+
+export interface TableTennisSetScore {
+  set: number;
+  p1: number;
+  p2: number;
+}
+
+export interface TableTennisOdds {
+  p1Win: number | null;
+  p2Win: number | null;
+  handicapLine: number | null;
+  p1HandicapOdds: number | null;
+  p2HandicapOdds: number | null;
+  totalLine: number | null;
+  overOdds: number | null;
+  underOdds: number | null;
+}
+
+export interface TableTennisMatch {
+  id: string;
+  league: string;
+  state: 'live' | 'pre';
+  statusText: string;
+  startTimePht: string | null;
+  player1: string;
+  player2: string;
+  bestOf: 5 | 7;
+  setsP1: number;
+  setsP2: number;
+  currentSetP1: number;
+  currentSetP2: number;
+  setScores: TableTennisSetScore[];
+  odds: TableTennisOdds;
+  source: '1xbet' | 'preset';
+}
+
+export interface TableTennisLiveResponse {
+  updatedAt: string;
+  source: '1xbet' | 'fallback';
+  mirrorUsed: string | null;
+  notice: string | null;
+  liveCount: number;
+  matches: TableTennisMatch[];
+}
+
+interface OneXBetEventRaw {
+  I?: number;
+  L?: string;
+  LE?: string;
+  O1?: string;
+  O1E?: string;
+  O2?: string;
+  O2E?: string;
+  S?: number;
+  SC?: {
+    CP?: number;
+    FS?: { S1?: number; S2?: number };
+    PS?: Array<{ Key?: number; Value?: { S1?: number; S2?: number } }>;
+  };
+  E?: Array<{
+    T?: number;
+    C?: number;
+    P?: number;
+    G?: number;
+  }>;
+}
+
+interface OneXBetFeedPayload {
+  Success?: boolean;
+  Value?: OneXBetEventRaw[];
+}
+
+export function parse1xBetTableTennisFeed(
+  payload: OneXBetFeedPayload,
+  state: 'live' | 'pre',
+): TableTennisMatch[] {
+  const list = Array.isArray(payload.Value) ? payload.Value : [];
+  const out: TableTennisMatch[] = [];
+
+  for (const ev of list) {
+    const id = ev.I !== undefined ? String(ev.I) : '';
+    const p1 = (ev.O1E || ev.O1 || '').trim();
+    const p2 = (ev.O2E || ev.O2 || '').trim();
+    if (!id || !p1 || !p2) continue;
+
+    const league = (ev.LE || ev.L || 'Table Tennis').trim();
+    const upperLeague = league.toUpperCase();
+    const bestOf: 5 | 7 =
+      upperLeague.includes('WTT') || upperLeague.includes('OLYMPIC') || upperLeague.includes('WORLD CHAMPIONSHIP')
+        ? 7
+        : 5;
+
+    const setsP1 = Number(ev.SC?.FS?.S1 ?? 0) || 0;
+    const setsP2 = Number(ev.SC?.FS?.S2 ?? 0) || 0;
+    const rawPs = Array.isArray(ev.SC?.PS) ? ev.SC.PS : [];
+    const setScores: TableTennisSetScore[] = rawPs.map((ps, idx) => ({
+      set: ps.Key ?? idx + 1,
+      p1: Number(ps.Value?.S1 ?? 0) || 0,
+      p2: Number(ps.Value?.S2 ?? 0) || 0,
+    }));
+
+    const activeSet = setScores.length > 0 ? setScores[setScores.length - 1] : null;
+    const currentSetP1 = state === 'live' && activeSet ? activeSet.p1 : 0;
+    const currentSetP2 = state === 'live' && activeSet ? activeSet.p2 : 0;
+
+    const startTimePht =
+      typeof ev.S === 'number' && ev.S > 0 ? formatPhilippineTime(new Date(ev.S * 1000).toISOString()) : null;
+    const currentSetNum = ev.SC?.CP ?? (setScores.length > 0 ? setScores.length : 1);
+    const statusText =
+      state === 'live'
+        ? `Set ${currentSetNum} • ${currentSetP1}–${currentSetP2}`
+        : startTimePht ?? 'Scheduled';
+
+    const oddsArr = Array.isArray(ev.E) ? ev.E : [];
+    const findOdd = (t: number): { c: number | null; p: number | null } => {
+      const m = oddsArr.find((o) => o.T === t && typeof o.C === 'number' && o.C > 1.01);
+      return {
+        c: m?.C ? Number(m.C.toFixed(2)) : null,
+        p: typeof m?.P === 'number' && Number.isFinite(m.P) ? m.P : null,
+      };
+    };
+
+    const p1Win = findOdd(1).c;
+    const p2Win = findOdd(3).c;
+    const hc1 = findOdd(7);
+    const hc2 = findOdd(8);
+    const totOver = findOdd(9);
+    const totUnder = findOdd(10);
+
+    out.push({
+      id,
+      league,
+      state,
+      statusText,
+      startTimePht,
+      player1: p1,
+      player2: p2,
+      bestOf,
+      setsP1,
+      setsP2,
+      currentSetP1,
+      currentSetP2,
+      setScores,
+      odds: {
+        p1Win,
+        p2Win,
+        handicapLine: hc1.p ?? (hc2.p !== null ? -hc2.p : null),
+        p1HandicapOdds: hc1.c,
+        p2HandicapOdds: hc2.c,
+        totalLine: totOver.p ?? totUnder.p,
+        overOdds: totOver.c,
+        underOdds: totUnder.c,
+      },
+      source: '1xbet',
+    });
+  }
+
+  return out;
+}
+
+const ONEXBET_MIRRORS = [
+  'https://1xbet.com',
+  'https://melbet.com',
+  'https://22bet.com',
+] as const;
+
+const TABLE_TENNIS_PRESETS: TableTennisMatch[] = [
+  {
+    id: 'preset-tt-1',
+    league: 'TT Cup (Best of 5)',
+    state: 'pre',
+    statusText: 'Preset Matchup • Ready to Analyze',
+    startTimePht: null,
+    player1: 'Kolesnikov, D.',
+    player2: 'Petrov, M.',
+    bestOf: 5,
+    setsP1: 0,
+    setsP2: 0,
+    currentSetP1: 0,
+    currentSetP2: 0,
+    setScores: [],
+    odds: { p1Win: 1.72, p2Win: 2.08, handicapLine: -2.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+    source: 'preset',
+  },
+  {
+    id: 'preset-tt-2',
+    league: 'Czech Liga Pro (Best of 5)',
+    state: 'pre',
+    statusText: 'Preset Matchup • Ready to Analyze',
+    startTimePht: null,
+    player1: 'Novak, J.',
+    player2: 'Svoboda, P.',
+    bestOf: 5,
+    setsP1: 0,
+    setsP2: 0,
+    currentSetP1: 0,
+    currentSetP2: 0,
+    setScores: [],
+    odds: { p1Win: 1.55, p2Win: 2.38, handicapLine: -4.5, p1HandicapOdds: 1.90, p2HandicapOdds: 1.85, totalLine: 73.5, overOdds: 1.88, underOdds: 1.86 },
+    source: 'preset',
+  },
+  {
+    id: 'preset-tt-3',
+    league: 'Setka Cup (Best of 5)',
+    state: 'pre',
+    statusText: 'Preset Matchup • Ready to Analyze',
+    startTimePht: null,
+    player1: 'Sydorenko, A.',
+    player2: 'Kovalenko, V.',
+    bestOf: 5,
+    setsP1: 0,
+    setsP2: 0,
+    currentSetP1: 0,
+    currentSetP2: 0,
+    setScores: [],
+    odds: { p1Win: 1.85, p2Win: 1.90, handicapLine: -1.5, p1HandicapOdds: 1.91, p2HandicapOdds: 1.85, totalLine: 75.5, overOdds: 1.85, underOdds: 1.90 },
+    source: 'preset',
+  },
+  {
+    id: 'preset-tt-4',
+    league: 'WTT Star Contender (Best of 7)',
+    state: 'pre',
+    statusText: 'Preset Matchup • Ready to Analyze',
+    startTimePht: null,
+    player1: 'Fan Zhendong',
+    player2: 'Harimoto, T.',
+    bestOf: 7,
+    setsP1: 0,
+    setsP2: 0,
+    currentSetP1: 0,
+    currentSetP2: 0,
+    setScores: [],
+    odds: { p1Win: 1.42, p2Win: 2.75, handicapLine: -6.5, p1HandicapOdds: 1.90, p2HandicapOdds: 1.86, totalLine: 98.5, overOdds: 1.87, underOdds: 1.87 },
+    source: 'preset',
+  },
+];
+
+let tableTennisCache: { expiresAt: number; data: TableTennisLiveResponse } | null = null;
+
+export async function fetchTableTennisLiveData(forceRefresh = false): Promise<TableTennisLiveResponse> {
+  const now = Date.now();
+  if (!forceRefresh && tableTennisCache && tableTennisCache.expiresAt > now) {
+    return tableTennisCache.data;
+  }
+
+  const customBase = process.env.ONEXBET_BASE_URL?.trim().replace(/\/+$/, '');
+  const hosts = customBase ? [customBase, ...ONEXBET_MIRRORS] : [...ONEXBET_MIRRORS];
+
+  for (const host of hosts) {
+    try {
+      const [liveRes, preRes] = await Promise.allSettled([
+        fetch(`${host}/LiveFeed/Get1x2_VZip?sports=10&count=30&lng=en&mode=4`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5500),
+        }),
+        fetch(`${host}/LineFeed/Get1x2_VZip?sports=10&count=30&lng=en&mode=4`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5500),
+        }),
+      ]);
+
+      const matches: TableTennisMatch[] = [];
+      let gotAnyOk = false;
+
+      if (liveRes.status === 'fulfilled' && liveRes.value.ok) {
+        const json = (await liveRes.value.json()) as OneXBetFeedPayload;
+        matches.push(...parse1xBetTableTennisFeed(json, 'live'));
+        gotAnyOk = true;
+      }
+      if (preRes.status === 'fulfilled' && preRes.value.ok) {
+        const json = (await preRes.value.json()) as OneXBetFeedPayload;
+        matches.push(...parse1xBetTableTennisFeed(json, 'pre'));
+        gotAnyOk = true;
+      }
+
+      if (gotAnyOk && matches.length > 0) {
+        const liveCount = matches.filter((m) => m.state === 'live').length;
+        const data: TableTennisLiveResponse = {
+          updatedAt: new Date().toISOString(),
+          source: '1xbet',
+          mirrorUsed: host,
+          notice: null,
+          liveCount,
+          matches: matches.slice(0, 40),
+        };
+        tableTennisCache = { expiresAt: now + 15_000, data };
+        return data;
+      }
+    } catch {
+      // Try next 1xBet mirror
+    }
+  }
+
+  // Graceful fallback when local ISP blocks 1xBet domains
+  const fallback: TableTennisLiveResponse = {
+    updatedAt: new Date().toISOString(),
+    source: 'fallback',
+    mirrorUsed: null,
+    notice:
+      'Direct 1xBet feed blocked on this network (set ONEXBET_BASE_URL or use Vercel deployment). Preset matchups loaded — enter any live score & 1xBet odds below.',
+    liveCount: 0,
+    matches: TABLE_TENNIS_PRESETS,
+  };
+  tableTennisCache = { expiresAt: now + 30_000, data: fallback };
+  return fallback;
+}
