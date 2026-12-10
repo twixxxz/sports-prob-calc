@@ -2219,3 +2219,60 @@ th {
   font-weight: 800;
   color: #4ade80;
 }
+
+.bb-quick-teams-wrap {
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.bb-quick-teams-hint {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--muted);
+  margin-bottom: 0.45rem;
+}
+
+.bb-team-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: #0b1322;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.bb-team-chip:hover {
+  border-color: var(--accent);
+}
+
+.bb-team-chip.is-home {
+  border-color: #4ade80;
+  background: rgba(74, 222, 128, 0.15);
+  color: #86efac;
+}
+
+.bb-team-chip.is-away {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.15);
+  color: #fde68a;
+}
+
+.bb-advance-actions {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bb-advance-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}

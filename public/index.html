@@ -441,8 +441,15 @@
             </label>
           </div>
           <div id="bb-live-matches-wrap" class="live-matches-wrap">
-            <span class="section-label inline-label">Live &amp; Today's Matches (click to load):</span>
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
+              <span class="section-label inline-label" style="margin:0;">Live &amp; Today's Matches (or click any 2 teams below for an Advance Matchup):</span>
+              <button id="bb-swap-teams" class="btn ghost small" type="button">Swap Home / Away</button>
+            </div>
             <div id="bb-live-matches" class="match-strip"></div>
+            <div id="bb-quick-teams-wrap" class="bb-quick-teams-wrap hidden">
+              <span id="bb-quick-teams-hint" class="bb-quick-teams-hint">Advance Matchup Picker — click Home team, then Away team:</span>
+              <div id="bb-quick-teams" class="match-strip"></div>
+            </div>
           </div>
           <p id="bb-live-error" class="error-msg hidden" role="alert"></p>
         </div>
@@ -588,6 +595,39 @@
                 <span id="bb-banner-clock" class="match-state">—</span>
               </div>
               <div id="bb-handicap-board" class="market-board"></div>
+              <div class="bb-advance-actions">
+                <span class="section-label" style="margin:0;">Save Advance Pick to Slip (Pre-Game or Live):</span>
+                <div class="bb-advance-btn-row">
+                  <button id="btn-bb-pick-home-ml" class="btn secondary small" type="button">+ Home ML</button>
+                  <button id="btn-bb-pick-away-ml" class="btn secondary small" type="button">+ Away ML</button>
+                  <button id="btn-bb-pick-home-sp" class="btn secondary small" type="button">+ Home Handicap</button>
+                  <button id="btn-bb-pick-away-sp" class="btn secondary small" type="button">+ Away Handicap</button>
+                  <button id="btn-bb-pick-over" class="btn ghost small" type="button">+ Over</button>
+                  <button id="btn-bb-pick-under" class="btn ghost small" type="button">+ Under</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Advance Picks &amp; Parlay Slip (Saved Locally)</h2>
+                <button id="btn-clear-bb-picks" class="btn ghost small" type="button">Clear Slip</button>
+              </div>
+              <div id="bb-advance-picks-list" class="builder-legs-list"></div>
+              <div class="kpi-grid" style="margin-top: 0.75rem;">
+                <div class="kpi">
+                  <span class="kpi-label">Parlay Model %</span>
+                  <strong id="bb-slip-prob" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Fair / Combined Odds</span>
+                  <strong id="bb-slip-odds" class="kpi-value">—</strong>
+                </div>
+                <div class="kpi">
+                  <span class="kpi-label">Parlay EV / Stake</span>
+                  <strong id="bb-slip-ev" class="kpi-value">—</strong>
+                </div>
+              </div>
             </div>
 
             <div class="card">

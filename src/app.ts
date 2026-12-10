@@ -46,6 +46,21 @@ let footballAutoRefreshTimer: number | null = null;
 let basketballLiveMode = false;
 let selectedBasketballMatch: LiveMatch | null = null;
 let basketballAutoRefreshTimer: number | null = null;
+let lastBasketballModel: LiveBasketballModelResult | null = null;
+let bbQuickPickNextSide: 'home' | 'away' = 'home';
+
+interface BasketballAdvancePick {
+  id: string;
+  league: string;
+  matchup: string;
+  pickLabel: string;
+  modelProb: number;
+  bookOdds: number | null;
+  createdAt: string;
+}
+
+const BB_ADVANCE_PICKS_KEY = 'sports_prob_calc_bb_advance_picks_v1';
+let bbAdvancePicks: BasketballAdvancePick[] = [];
 let footballSlipLegs: Array<{ key: FootballLegKey; label: string }> = [];
 let globalSearchTimer: number | null = null;
 
@@ -425,6 +440,9 @@ async function loadLiveLeague(sport: SportKey, forceRefresh = false): Promise<vo
     }
 
     renderMatchStrip(sport, payload.matches);
+    if (sport === 'basketball') {
+      renderBasketballQuickTeams(payload.teams);
+    }
 
     const timeStr = new Date(payload.updatedAt).toLocaleTimeString('en-US', {
       timeZone: 'Asia/Manila',
@@ -1477,7 +1495,230 @@ function updateBasketball(): void {
   }
 
   renderBasketballHandicapBoard(model);
+  lastBasketballModel = model;
+
+  // Keep 1-click Advance Pick button labels synced with current team names & lines
+  getEl('btn-bb-pick-home-ml').textContent = `+ ${homeName} ML`;
+  getEl('btn-bb-pick-away-ml').textContent = `+ ${awayName} ML`;
+  getEl('btn-bb-pick-home-sp').textContent = `+ ${homeName} (${spreadLabelHome})`;
+  getEl('btn-bb-pick-away-sp').textContent = `+ ${awayName} (${spreadLabelAway})`;
+  getEl('btn-bb-pick-over').textContent = `+ Over ${totalLine}`;
+  getEl('btn-bb-pick-under').textContent = `+ Under ${totalLine}`;
+
   renderRows(getEl('bb-table-body'), [...moneyline.rows, ...spread.rows, ...total.rows]);
+  renderBasketballAdvancePicks();
+}
+
+function loadSavedBasketballAdvancePicks(): void {
+  try {
+    const raw = window.localStorage.getItem(BB_ADVANCE_PICKS_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      bbAdvancePicks = parsed.filter(
+        (p): p is BasketballAdvancePick =>
+          Boolean(p && typeof p === 'object' && typeof (p as BasketballAdvancePick).pickLabel === 'string'),
+      );
+    }
+  } catch {
+    bbAdvancePicks = [];
+  }
+}
+
+function saveBasketballAdvancePicks(): void {
+  try {
+    window.localStorage.setItem(BB_ADVANCE_PICKS_KEY, JSON.stringify(bbAdvancePicks));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function renderBasketballQuickTeams(teams: LiveTeamStats[]): void {
+  const wrap = getEl('bb-quick-teams-wrap');
+  const container = getEl('bb-quick-teams');
+  const hint = getEl('bb-quick-teams-hint');
+  if (teams.length === 0) {
+    wrap.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  const homeId = getSelect('bb-home-team').value;
+  const awayId = getSelect('bb-away-team').value;
+  hint.textContent =
+    bbQuickPickNextSide === 'home'
+      ? 'Advance Matchup Picker — click any team to set HOME (green), then click another for AWAY (amber):'
+      : 'Advance Matchup Picker — now click a second team to set AWAY (amber):';
+
+  container.innerHTML = '';
+  for (const t of teams) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bb-team-chip';
+    let tag = '';
+    if (t.id === homeId) {
+      btn.classList.add('is-home');
+      tag = ' • HOME';
+    } else if (t.id === awayId) {
+      btn.classList.add('is-away');
+      tag = ' • AWAY';
+    }
+    btn.textContent = `${t.shortName || t.name}${tag}`;
+    btn.title = `${t.name} (${t.avgScored} PPG / ${t.avgAllowed} allowed)`;
+    btn.addEventListener('click', () => {
+      liveState.basketball.selectedMatchId = null;
+      selectedBasketballMatch = null;
+      setBasketballLiveMode(false);
+      if (bbQuickPickNextSide === 'home') {
+        getSelect('bb-home-team').value = t.id;
+        if (getSelect('bb-away-team').value === t.id) {
+          const alt = teams.find((x) => x.id !== t.id);
+          if (alt) getSelect('bb-away-team').value = alt.id;
+        }
+        bbQuickPickNextSide = 'away';
+      } else {
+        if (getSelect('bb-home-team').value === t.id) {
+          bbQuickPickNextSide = 'away';
+          return;
+        }
+        getSelect('bb-away-team').value = t.id;
+        bbQuickPickNextSide = 'home';
+      }
+      applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
+      renderBasketballQuickTeams(teams);
+      if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
+    });
+    container.appendChild(btn);
+  }
+}
+
+function addBasketballAdvancePick(kind: 'home_ml' | 'away_ml' | 'home_sp' | 'away_sp' | 'over' | 'under'): void {
+  if (!lastBasketballModel) return;
+  const league = getSelect('bb-league').value.toUpperCase();
+  const { homeName, awayName } = getBasketballTeamNames();
+  const spreadLine = readNum('bb-spread-line') ?? 0;
+  const totalLine = readNum('bb-total-line') ?? 220.5;
+  const spreadLabelHome = spreadLine >= 0 ? `+${spreadLine}` : `${spreadLine}`;
+  const spreadLabelAway = -spreadLine >= 0 ? `+${-spreadLine}` : `${-spreadLine}`;
+
+  let pickLabel = '';
+  let modelProb = 0.5;
+  let bookOdds: number | null = null;
+
+  if (kind === 'home_ml') {
+    pickLabel = `${homeName} ML`;
+    modelProb = lastBasketballModel.homeWin;
+    bookOdds = readNum('bb-odds-home');
+  } else if (kind === 'away_ml') {
+    pickLabel = `${awayName} ML`;
+    modelProb = lastBasketballModel.awayWin;
+    bookOdds = readNum('bb-odds-away');
+  } else if (kind === 'home_sp') {
+    pickLabel = `${homeName} (${spreadLabelHome})`;
+    modelProb = lastBasketballModel.homeSpreadCover;
+    bookOdds = readNum('bb-odds-spread-home');
+  } else if (kind === 'away_sp') {
+    pickLabel = `${awayName} (${spreadLabelAway})`;
+    modelProb = lastBasketballModel.awaySpreadCover;
+    bookOdds = readNum('bb-odds-spread-away');
+  } else if (kind === 'over') {
+    pickLabel = `Over ${totalLine} Pts`;
+    modelProb = lastBasketballModel.overTotal;
+    bookOdds = readNum('bb-odds-over');
+  } else {
+    pickLabel = `Under ${totalLine} Pts`;
+    modelProb = lastBasketballModel.underTotal;
+    bookOdds = readNum('bb-odds-under');
+  }
+
+  const matchup = `${homeName} vs ${awayName}`;
+  const dedupIdx = bbAdvancePicks.findIndex((p) => p.league === league && p.matchup === matchup && p.pickLabel === pickLabel);
+  const entry: BasketballAdvancePick = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    league,
+    matchup,
+    pickLabel,
+    modelProb,
+    bookOdds: bookOdds !== null && bookOdds > 1.01 ? bookOdds : null,
+    createdAt: new Date().toISOString(),
+  };
+  if (dedupIdx >= 0) {
+    bbAdvancePicks[dedupIdx] = entry;
+  } else {
+    bbAdvancePicks.push(entry);
+  }
+  saveBasketballAdvancePicks();
+  renderBasketballAdvancePicks();
+}
+
+function renderBasketballAdvancePicks(): void {
+  const listEl = getEl('bb-advance-picks-list');
+  listEl.innerHTML = '';
+
+  if (bbAdvancePicks.length === 0) {
+    listEl.innerHTML =
+      '<span class="match-empty">No advance picks saved yet — pick any league (e.g. KBL, PBA, NBA), select 2 teams, and click a "+ Pick" button above.</span>';
+    getEl('bb-slip-prob').textContent = '—';
+    getEl('bb-slip-odds').textContent = '—';
+    getEl('bb-slip-ev').textContent = '—';
+    return;
+  }
+
+  let combinedProb = 1;
+  let combinedOdds = 1;
+  let allHaveOdds = true;
+
+  for (const p of bbAdvancePicks) {
+    combinedProb *= Math.max(0.001, Math.min(0.999, p.modelProb));
+    if (p.bookOdds && p.bookOdds > 1.01) {
+      combinedOdds *= p.bookOdds;
+    } else {
+      allHaveOdds = false;
+    }
+    const fair = p.modelProb > 0.001 ? 1 / p.modelProb : null;
+
+    const row = document.createElement('div');
+    row.className = 'builder-leg-item';
+    row.innerHTML = `
+      <div>
+        <strong>[${escEnrichedHtml(p.league)}] ${escEnrichedHtml(p.pickLabel)}</strong>
+        <span class="leg-meta">${escEnrichedHtml(p.matchup)} • Model ${fmtPct(p.modelProb)} (Fair ${fmtOdds(fair)})${p.bookOdds ? ` • Odds ${p.bookOdds.toFixed(2)}` : ''}</span>
+      </div>
+    `;
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn ghost small';
+    rmBtn.textContent = 'Remove';
+    rmBtn.addEventListener('click', () => {
+      bbAdvancePicks = bbAdvancePicks.filter((x) => x.id !== p.id);
+      saveBasketballAdvancePicks();
+      renderBasketballAdvancePicks();
+    });
+    row.appendChild(rmBtn);
+    listEl.appendChild(row);
+  }
+
+  const fairCombined = combinedProb > 0.0001 ? 1 / combinedProb : null;
+  getEl('bb-slip-prob').textContent = `${fmtPct(combinedProb)} (${bbAdvancePicks.length} ${bbAdvancePicks.length === 1 ? 'pick' : 'picks'})`;
+  getEl('bb-slip-odds').textContent = allHaveOdds
+    ? `${fmtOdds(fairCombined)} / ${combinedOdds.toFixed(2)}`
+    : `${fmtOdds(fairCombined)} / —`;
+
+  const evEl = getEl('bb-slip-ev');
+  if (allHaveOdds) {
+    const ev = combinedProb * combinedOdds - 1;
+    const { bankroll, kellyMultiplier } = getBankrollSettings();
+    const b = combinedOdds - 1;
+    const fullKelly = b > 0 ? Math.max(0, (b * combinedProb - (1 - combinedProb)) / b) : 0;
+    const stake = bankroll > 0 ? Math.min(1, fullKelly * kellyMultiplier) * bankroll : 0;
+    evEl.textContent = `${fmtSignedPct(ev)} / ${fmtStake(stake)}`;
+    evEl.classList.toggle('pos', ev > 0);
+    evEl.classList.toggle('neg', ev < 0);
+  } else {
+    evEl.textContent = '—';
+    evEl.classList.remove('pos', 'neg');
+  }
 }
 
 function updateActive(): void {
@@ -3444,14 +3685,46 @@ document.addEventListener('DOMContentLoaded', () => {
     liveState.basketball.selectedMatchId = null;
     selectedBasketballMatch = null;
     applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
-    if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
+    if (liveState.basketball.data) {
+      renderMatchStrip('basketball', liveState.basketball.data.matches);
+      renderBasketballQuickTeams(liveState.basketball.data.teams);
+    }
   });
   getSelect('bb-away-team').addEventListener('change', () => {
     liveState.basketball.selectedMatchId = null;
     selectedBasketballMatch = null;
     applyBasketballTeams(getSelect('bb-home-team').value, getSelect('bb-away-team').value);
-    if (liveState.basketball.data) renderMatchStrip('basketball', liveState.basketball.data.matches);
+    if (liveState.basketball.data) {
+      renderMatchStrip('basketball', liveState.basketball.data.matches);
+      renderBasketballQuickTeams(liveState.basketball.data.teams);
+    }
   });
+
+  getEl('bb-swap-teams').addEventListener('click', () => {
+    const homeSel = getSelect('bb-home-team');
+    const awaySel = getSelect('bb-away-team');
+    const prevHome = homeSel.value;
+    homeSel.value = awaySel.value;
+    awaySel.value = prevHome;
+    liveState.basketball.selectedMatchId = null;
+    selectedBasketballMatch = null;
+    applyBasketballTeams(homeSel.value, awaySel.value);
+    if (liveState.basketball.data) renderBasketballQuickTeams(liveState.basketball.data.teams);
+  });
+
+  getEl('btn-bb-pick-home-ml').addEventListener('click', () => addBasketballAdvancePick('home_ml'));
+  getEl('btn-bb-pick-away-ml').addEventListener('click', () => addBasketballAdvancePick('away_ml'));
+  getEl('btn-bb-pick-home-sp').addEventListener('click', () => addBasketballAdvancePick('home_sp'));
+  getEl('btn-bb-pick-away-sp').addEventListener('click', () => addBasketballAdvancePick('away_sp'));
+  getEl('btn-bb-pick-over').addEventListener('click', () => addBasketballAdvancePick('over'));
+  getEl('btn-bb-pick-under').addEventListener('click', () => addBasketballAdvancePick('under'));
+  getEl('btn-clear-bb-picks').addEventListener('click', () => {
+    bbAdvancePicks = [];
+    saveBasketballAdvancePicks();
+    renderBasketballAdvancePicks();
+  });
+
+  loadSavedBasketballAdvancePicks();
 
   getEl('bb-mode-pre').addEventListener('click', () => {
     setBasketballLiveMode(false);
