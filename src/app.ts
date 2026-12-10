@@ -2614,6 +2614,7 @@ function clearOdds(): void {
   updateActive();
 }
 
+if (typeof document !== 'undefined') {
 document.addEventListener('DOMContentLoaded', () => {
   getEl('tab-football').addEventListener('click', () => switchTab('football'));
   getEl('tab-basketball').addEventListener('click', () => switchTab('basketball'));
@@ -2919,3 +2920,4 @@ document.addEventListener('DOMContentLoaded', () => {
   void loadLiveLeague('football');
   void loadSportPicks('football');
 });
+}
