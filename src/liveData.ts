@@ -58,6 +58,7 @@ export const ALLOWED_LEAGUES: Record<
   Record<string, { espnSport: string; label: string; provider?: 'espn' | 'api-sports' | '1xbet'; apiSportsLeagueId?: number }>
 > = {
   football: {
+    '1xbet-all': { espnSport: 'soccer', label: '1xBet All Live & Upcoming (Global)', provider: '1xbet' },
     // Top Europe
     'eng.1': { espnSport: 'soccer', label: 'Premier League (ENG)' },
     'esp.1': { espnSport: 'soccer', label: 'La Liga (ESP)' },
@@ -400,6 +401,12 @@ export async function fetchLeagueLiveData(
   const cached = cache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > now) {
     return cached.data;
+  }
+
+  if (sport === 'football' && leagueMeta.provider === '1xbet') {
+    const data = await fetch1xBetFootballLeagueData(forceRefresh);
+    cache.set(cacheKey, { expiresAt: now + 25_000, data });
+    return data;
   }
 
   if (sport === 'basketball' && leagueMeta.provider === '1xbet') {
@@ -1156,7 +1163,9 @@ export async function searchAllFootballTeams(query: string): Promise<GlobalFootb
 
   const now = Date.now();
   if (!allFootballDirCache || allFootballDirCache.expiresAt <= now) {
-    const leagueKeys = Object.keys(ALLOWED_LEAGUES.football);
+    const leagueKeys = Object.keys(ALLOWED_LEAGUES.football).filter(
+      (k) => !ALLOWED_LEAGUES.football[k].provider || ALLOWED_LEAGUES.football[k].provider === 'espn',
+    );
     const settled = await mapInBatches(leagueKeys, 4, 150, async (leagueKey) => {
       const meta = ALLOWED_LEAGUES.football[leagueKey];
       const json = await fetchEspnJson<EspnStandingsPayload>(
@@ -1230,6 +1239,7 @@ export interface SportBetSuggestion {
 }
 
 const TOP_FOOTBALL_SCAN_LEAGUES = [
+  '1xbet-all',
   'eng.1',
   'esp.1',
   'ita.1',
@@ -2333,6 +2343,13 @@ export async function fetchEnrichedLiveGame(
   const cached = enrichedGameCache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > now) {
     return cached.data;
+  }
+
+  if (sport === 'football' && leagueMeta.provider === '1xbet') {
+    const enriched = await fetch1xBetFootballEnrichedGame(eventId, forceRefresh);
+    const ttlMs = enriched.status === 'live' ? 15_000 : 60_000;
+    enrichedGameCache.set(cacheKey, { expiresAt: now + ttlMs, data: enriched });
+    return enriched;
   }
 
   if (sport === 'basketball' && leagueMeta.provider === '1xbet') {
@@ -3459,6 +3476,376 @@ async function fetch1xBetBasketballEnrichedGame(eventId: string, forceRefresh = 
       logo: '',
       score: aScore,
       periodScores: awayLinescores,
+      record: leagueName,
+    },
+    sources: ['1xbet'],
+    stats: Object.keys(stats).length > 0 ? stats : undefined,
+    recentEvents: recentEvents.length > 0 ? recentEvents : undefined,
+    liveOdds,
+    oneXBetUrl: directUrl,
+  };
+}
+
+// ============================================================================
+// 1xBet All Global Football (Live + Line: All Global Leagues + ESPN Fallback)
+// ============================================================================
+
+const oneXBetFootballEventMap = new Map<string, Cached1xBetBasketballEvent>();
+const oneXBetFootballFallbackEspnLeagueMap = new Map<string, string>();
+
+function extract1xBetFootballOdds(ev: OneXBetEventRaw): {
+  homeDecimal: number | null;
+  drawDecimal: number | null;
+  awayDecimal: number | null;
+  homeSpread: number | null;
+  homeSpreadOdds: number | null;
+  awaySpreadOdds: number | null;
+  overUnderLine: number | null;
+  overOdds: number | null;
+  underOdds: number | null;
+} {
+  const oddsArr = Array.isArray(ev.E) ? ev.E : [];
+  const findOdd = (t: number): { c: number | null; p: number | null } => {
+    const m = oddsArr.find((o) => o.T === t && typeof o.C === 'number' && o.C > 1.01);
+    return {
+      c: m?.C ? Number(m.C.toFixed(2)) : null,
+      p: typeof m?.P === 'number' && Number.isFinite(m.P) ? m.P : null,
+    };
+  };
+  const w1 = findOdd(1).c;
+  const x = findOdd(2).c;
+  const w2 = findOdd(3).c;
+  const hc1 = findOdd(7);
+  const hc2 = findOdd(8);
+  const ov = findOdd(9);
+  const un = findOdd(10);
+
+  return {
+    homeDecimal: w1,
+    drawDecimal: x,
+    awayDecimal: w2,
+    homeSpread: hc1.p ?? (hc2.p !== null ? -hc2.p : null),
+    homeSpreadOdds: hc1.c,
+    awaySpreadOdds: hc2.c,
+    overUnderLine: ov.p ?? un.p,
+    overOdds: ov.c,
+    underOdds: un.c,
+  };
+}
+
+function build1xBetFootballDirectUrl(ev: OneXBetEventRaw, state: 'live' | 'pre'): string {
+  const id = ev.I !== undefined ? String(ev.I) : '';
+  const li = ev.LI !== undefined ? String(ev.LI) : '';
+  const o1 = (ev.O1E || ev.O1 || '').trim();
+  const o2 = (ev.O2E || ev.O2 || '').trim();
+  const league = (ev.LE || ev.L || '').trim();
+  const feedSegment = state === 'live' ? 'live' : 'line';
+  const leagueSlug = slugify1xBet(league);
+  const matchSlug = slugify1xBet(`${o1} ${o2}`);
+  if (id && li && leagueSlug && matchSlug) {
+    return `https://1xbet-ph-mobi.com/en/${feedSegment}/football/${li}-${leagueSlug}/${id}-${matchSlug}`;
+  }
+  return `https://1xbet-ph-mobi.com/en/${feedSegment}/football`;
+}
+
+export async function fetch1xBetFootballLeagueData(_forceRefresh = false): Promise<LeagueLiveResponse> {
+  const customBase = process.env.ONEXBET_BASE_URL?.trim().replace(/\/+$/, '');
+  const hosts = customBase ? [customBase, ...ONEXBET_MIRRORS] : [...ONEXBET_MIRRORS];
+
+  for (const host of hosts) {
+    try {
+      const [liveRes, preRes] = await Promise.allSettled([
+        fetch(`${host}/LiveFeed/Get1x2_VZip?sports=1&count=150&lng=en&mode=4&country=146&getEmpty=true`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5500),
+        }),
+        fetch(`${host}/LineFeed/Get1x2_VZip?sports=1&count=150&lng=en&mode=4&country=146`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5500),
+        }),
+      ]);
+
+      const rawBatches: Array<{ ev: OneXBetEventRaw; state: 'live' | 'pre' }> = [];
+      if (liveRes.status === 'fulfilled' && liveRes.value.ok) {
+        const payload = (await liveRes.value.json()) as OneXBetFeedPayload;
+        for (const ev of Array.isArray(payload.Value) ? payload.Value : []) {
+          rawBatches.push({ ev, state: 'live' });
+        }
+      }
+      if (preRes.status === 'fulfilled' && preRes.value.ok) {
+        const payload = (await preRes.value.json()) as OneXBetFeedPayload;
+        for (const ev of Array.isArray(payload.Value) ? payload.Value : []) {
+          rawBatches.push({ ev, state: 'pre' });
+        }
+      }
+
+      if (rawBatches.length === 0) continue;
+
+      const seenIds = new Set<string>();
+      const matches: LiveMatch[] = [];
+      const teamMap = new Map<string, LiveTeamStats>();
+
+      for (const { ev, state } of rawBatches) {
+        const id = ev.I !== undefined ? String(ev.I) : '';
+        const homeName = (ev.O1E || ev.O1 || '').trim();
+        const awayName = (ev.O2E || ev.O2 || '').trim();
+        if (!id || !homeName || !awayName || seenIds.has(id)) continue;
+        seenIds.add(id);
+
+        const subLeague = (ev.LE || ev.L || 'Football').trim();
+        const directUrl = build1xBetFootballDirectUrl(ev, state);
+        oneXBetFootballEventMap.set(id, { raw: ev, state, leagueName: subLeague, directUrl });
+
+        const odds = extract1xBetFootballOdds(ev);
+        const hScore = ev.SC?.FS?.S1 ?? 0;
+        const aScore = ev.SC?.FS?.S2 ?? 0;
+        const elapsedMin = typeof ev.SC?.TS === 'number' && ev.SC.TS > 0 ? Math.min(120, Math.floor(ev.SC.TS / 60)) : null;
+        const periodLabel = ev.SC?.CPS || (ev.SC?.CP === 2 ? '2nd half' : '1st half');
+        const startPht =
+          (typeof ev.S === 'number' && ev.S > 0 ? formatPhilippineTime(new Date(ev.S * 1000).toISOString()) : null) ??
+          'Scheduled';
+
+        const statusText =
+          state === 'live'
+            ? `${subLeague} • ${periodLabel}${elapsedMin !== null ? ` (${elapsedMin}')` : ''}`
+            : `${subLeague} • ${startPht}`;
+
+        const homeId = `1xf-${id}-h`;
+        const awayId = `1xf-${id}-a`;
+
+        // Infer realistic Poisson goals/game baselines from 1xBet total line & 1X2 odds
+        const totalGoals = odds.overUnderLine && odds.overUnderLine >= 1.5 && odds.overUnderLine <= 5.5 ? odds.overUnderLine : 2.6;
+        let homeShare = 0.53;
+        if (odds.homeDecimal && odds.awayDecimal && odds.homeDecimal > 1.01 && odds.awayDecimal > 1.01) {
+          const pH = 1 / odds.homeDecimal;
+          const pA = 1 / odds.awayDecimal;
+          homeShare = Math.max(0.22, Math.min(0.78, pH / (pH + pA)));
+        }
+        const homeXg = Number(Math.max(0.45, totalGoals * homeShare).toFixed(2));
+        const awayXg = Number(Math.max(0.45, totalGoals * (1 - homeShare)).toFixed(2));
+
+        if (!teamMap.has(homeId)) {
+          teamMap.set(homeId, {
+            id: homeId,
+            name: homeName,
+            shortName: homeName.slice(0, 14),
+            gamesPlayed: 10,
+            avgScored: homeXg,
+            avgAllowed: awayXg,
+            record: subLeague,
+          });
+        }
+        if (!teamMap.has(awayId)) {
+          teamMap.set(awayId, {
+            id: awayId,
+            name: awayName,
+            shortName: awayName.slice(0, 14),
+            gamesPlayed: 10,
+            avgScored: awayXg,
+            avgAllowed: homeXg,
+            record: subLeague,
+          });
+        }
+
+        matches.push({
+          id,
+          shortName: `${homeName} vs ${awayName}`,
+          statusText,
+          state: state === 'live' ? 'in' : 'pre',
+          liveMinute: elapsedMin,
+          homeTeamId: homeId,
+          homeTeamName: homeName,
+          homeScore: state === 'live' ? String(hScore) : '',
+          awayTeamId: awayId,
+          awayTeamName: awayName,
+          awayScore: state === 'live' ? String(aScore) : '',
+          odds:
+            odds.homeDecimal || odds.drawDecimal || odds.awayDecimal || odds.overUnderLine
+              ? {
+                  homeDecimal: odds.homeDecimal,
+                  drawDecimal: odds.drawDecimal,
+                  awayDecimal: odds.awayDecimal,
+                  overUnderLine: odds.overUnderLine,
+                  homeSpread: odds.homeSpread,
+                }
+              : null,
+        });
+      }
+
+      return {
+        sport: 'football',
+        league: '1xbet-all',
+        leagueName: '1xBet All Live & Upcoming Football (Global)',
+        updatedAt: new Date().toISOString(),
+        leagueAvgScored: 1.35,
+        teams: Array.from(teamMap.values()),
+        matches,
+      };
+    } catch {
+      // Try next mirror
+    }
+  }
+
+  // Fallback when 1xBet is blocked by local firewall: aggregate all major ESPN Football leagues
+  const espnLeagues = [
+    'eng.1',
+    'esp.1',
+    'ita.1',
+    'ger.1',
+    'fra.1',
+    'uefa.champions',
+    'uefa.europa',
+    'uefa.europa.conf',
+    'eng.2',
+    'ned.1',
+    'por.1',
+    'usa.1',
+    'mex.1',
+    'bra.1',
+    'arg.1',
+    'jpn.1',
+    'ksa.1',
+    'aus.1',
+  ] as const;
+
+  const settled = await mapInBatches([...espnLeagues], 6, 40, async (lg) => ({
+    lg,
+    data: await fetchLeagueLiveData('football', lg, false),
+  }));
+
+  const combinedMatches: LiveMatch[] = [];
+  const combinedTeams = new Map<string, LiveTeamStats>();
+  const seenMatchIds = new Set<string>();
+
+  for (const r of settled) {
+    if (r.status !== 'fulfilled') continue;
+    const { lg, data: d } = r.value;
+    for (const t of d.teams) {
+      if (!combinedTeams.has(t.id)) combinedTeams.set(t.id, t);
+    }
+    for (const m of d.matches) {
+      if (seenMatchIds.has(m.id)) continue;
+      seenMatchIds.add(m.id);
+      oneXBetFootballFallbackEspnLeagueMap.set(m.id, lg);
+      combinedMatches.push({
+        ...m,
+        statusText: `${d.leagueName} • ${m.statusText}`,
+      });
+    }
+  }
+
+  combinedMatches.sort((a, b) => {
+    const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+    return rank(a.state) - rank(b.state);
+  });
+
+  return {
+    sport: 'football',
+    league: '1xbet-all',
+    leagueName: 'All Global Football (ESPN Fallback — 1xBet blocked on local network)',
+    updatedAt: new Date().toISOString(),
+    leagueAvgScored: 1.35,
+    teams: Array.from(combinedTeams.values()),
+    matches: combinedMatches,
+  };
+}
+
+async function fetch1xBetFootballEnrichedGame(eventId: string, forceRefresh = false): Promise<EnrichedLiveGame> {
+  const espnLg = oneXBetFootballFallbackEspnLeagueMap.get(eventId);
+  if (espnLg && !oneXBetFootballEventMap.has(eventId)) {
+    return fetchEnrichedLiveGame('football', espnLg, eventId, forceRefresh);
+  }
+  if (forceRefresh || !oneXBetFootballEventMap.has(eventId)) {
+    await fetch1xBetFootballLeagueData(true);
+  }
+  const espnLgAfter = oneXBetFootballFallbackEspnLeagueMap.get(eventId);
+  if (espnLgAfter && !oneXBetFootballEventMap.has(eventId)) {
+    return fetchEnrichedLiveGame('football', espnLgAfter, eventId, forceRefresh);
+  }
+  const entry = oneXBetFootballEventMap.get(eventId);
+  if (!entry) {
+    throw new Error(`1xBet Football match ${eventId} not found in current live/upcoming feed.`);
+  }
+  const { raw: ev, state, leagueName, directUrl } = entry;
+  const homeName = (ev.O1E || ev.O1 || 'Home').trim();
+  const awayName = (ev.O2E || ev.O2 || 'Away').trim();
+  const hScore = ev.SC?.FS?.S1 ?? 0;
+  const aScore = ev.SC?.FS?.S2 ?? 0;
+
+  const psList = Array.isArray(ev.SC?.PS) ? ev.SC.PS : [];
+  const homePeriods = psList.map((p) => Number(p.Value?.S1 ?? 0));
+  const awayPeriods = psList.map((p) => Number(p.Value?.S2 ?? 0));
+
+  const elapsedMin = typeof ev.SC?.TS === 'number' && ev.SC.TS > 0 ? Math.min(120, Math.floor(ev.SC.TS / 60)) : null;
+  const periodLabel = ev.SC?.CPS || (ev.SC?.CP === 2 ? '2nd half' : '1st half');
+  const startPht =
+    (typeof ev.S === 'number' && ev.S > 0 ? formatPhilippineTime(new Date(ev.S * 1000).toISOString()) : null) ??
+    'Scheduled';
+  const clock =
+    state === 'live'
+      ? `${periodLabel}${elapsedMin !== null ? ` • ${elapsedMin}'` : ''}`
+      : startPht;
+
+  const stats: EnrichedLiveGameStats = {};
+  const recentEvents: EnrichedLiveGameEvent[] = [];
+  const statRows = ev.SC?.ST?.[0]?.Value ?? [];
+  for (const row of statRows) {
+    const label = (row.N || '').toLowerCase();
+    const s1 = Number(row.S1);
+    const s2 = Number(row.S2);
+    if (!Number.isFinite(s1) || !Number.isFinite(s2)) continue;
+    if (label.includes('possession')) {
+      stats.possession = [s1, s2];
+    } else if (label.includes('shots on target') || label.includes('on target')) {
+      stats.shotsOnTarget = [s1, s2];
+    } else if (label.includes('corner')) {
+      stats.corners = [s1, s2];
+    } else if (label.includes('red card')) {
+      stats.redCards = [s1, s2];
+    } else if (label.includes('yellow') || label.includes('attack')) {
+      recentEvents.push({ time: periodLabel, team: s1 >= s2 ? 'home' : 'away', text: `${row.N}: ${homeName} ${s1} – ${s2} ${awayName}` });
+    }
+  }
+
+  const odds = extract1xBetFootballOdds(ev);
+  const liveOdds: EnrichedLiveOdds | undefined =
+    odds.homeDecimal || odds.drawDecimal || odds.awayDecimal || odds.overUnderLine
+      ? {
+          bookmaker: '1xBet PH Live',
+          homeML: odds.homeDecimal ?? undefined,
+          draw: odds.drawDecimal ?? undefined,
+          awayML: odds.awayDecimal ?? undefined,
+          spread:
+            odds.homeSpread !== null && odds.homeSpreadOdds && odds.awaySpreadOdds
+              ? { line: odds.homeSpread, home: odds.homeSpreadOdds, away: odds.awaySpreadOdds }
+              : undefined,
+          total:
+            odds.overUnderLine !== null && odds.overOdds && odds.underOdds
+              ? { line: odds.overUnderLine, over: odds.overOdds, under: odds.underOdds }
+              : undefined,
+        }
+      : undefined;
+
+  return {
+    id: eventId,
+    sport: 'football',
+    league: leagueName,
+    status: state === 'live' ? 'live' : 'scheduled',
+    clock,
+    home: {
+      id: `1xf-${eventId}-h`,
+      name: homeName,
+      logo: '',
+      score: hScore,
+      periodScores: homePeriods,
+      record: leagueName,
+    },
+    away: {
+      id: `1xf-${eventId}-a`,
+      name: awayName,
+      logo: '',
+      score: aScore,
+      periodScores: awayPeriods,
       record: leagueName,
     },
     sources: ['1xbet'],
