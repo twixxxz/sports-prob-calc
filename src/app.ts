@@ -393,12 +393,16 @@ function autoPairBasketballOpponent(changedSide: 'home' | 'away'): void {
     if (liveState.basketball.data) {
       renderMatchStrip('basketball', liveBoardState.basketball.mergedMatches ?? liveState.basketball.data.matches);
     }
+    void loadEnrichedLiveGame('basketball', targetLeague, matched.id);
     return;
   }
 
   // Fallback when the picked team has no live/scheduled match today: just prevent home === away
   liveState.basketball.selectedMatchId = null;
   selectedBasketballMatch = null;
+  enrichedRequestToken.basketball += 1;
+  enrichedActiveSelection.basketball = null;
+  getEl('bb-enriched-game-card').classList.add('hidden');
   setBasketballLiveMode(false);
   if (homeSel.value && homeSel.value === awaySel.value) {
     const alt = (liveState.basketball.data?.teams ?? []).find((t) => t.id !== pickedId);
@@ -4536,6 +4540,11 @@ async function loadPickIntoCalculator(pick: SportBetSuggestion): Promise<void> {
     renderMatchStrip(pick.sport, data.matches);
   }
 
+  const enrichedLeague = match?.leagueKey || pick.league || getSelect(`${prefix}-league`).value;
+  if (pick.matchId) {
+    void loadEnrichedLiveGame(pick.sport, enrichedLeague, pick.matchId);
+  }
+
   const targetId = pick.sport === 'football' ? 'fb-expected-goals' : 'bb-proj-score';
   getEl(targetId).scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -7199,18 +7208,38 @@ document.addEventListener('DOMContentLoaded', () => {
     updateBetBuilder();
   });
 
-  getSelect('fb-home-team').addEventListener('change', () => {
-    liveState.football.selectedMatchId = null;
-    selectedFootballMatch = null;
-    applyFootballTeams(getSelect('fb-home-team').value, getSelect('fb-away-team').value);
-    if (liveState.football.data) renderMatchStrip('football', liveState.football.data.matches);
-  });
-  getSelect('fb-away-team').addEventListener('change', () => {
-    liveState.football.selectedMatchId = null;
-    selectedFootballMatch = null;
-    applyFootballTeams(getSelect('fb-home-team').value, getSelect('fb-away-team').value);
-    if (liveState.football.data) renderMatchStrip('football', liveState.football.data.matches);
-  });
+  const syncFootballManualSelection = (): void => {
+    const homeId = getSelect('fb-home-team').value;
+    const awayId = getSelect('fb-away-team').value;
+    const pool = [
+      ...(liveBoardState.football.mergedMatches ?? []),
+      ...(liveState.football.data?.matches ?? []),
+    ];
+    const matched =
+      pool.find(
+        (m) =>
+          (m.homeTeamId === homeId && m.awayTeamId === awayId) ||
+          (m.homeTeamId === awayId && m.awayTeamId === homeId),
+      ) ?? null;
+    if (matched) {
+      liveState.football.selectedMatchId = matched.id;
+      selectedFootballMatch = matched;
+      applyFootballTeams(homeId, awayId);
+      if (liveState.football.data) renderMatchStrip('football', liveState.football.data.matches);
+      void loadEnrichedLiveGame('football', matched.leagueKey || getSelect('fb-league').value, matched.id);
+    } else {
+      liveState.football.selectedMatchId = null;
+      selectedFootballMatch = null;
+      enrichedRequestToken.football += 1;
+      enrichedActiveSelection.football = null;
+      getEl('fb-enriched-game-card').classList.add('hidden');
+      applyFootballTeams(homeId, awayId);
+      if (liveState.football.data) renderMatchStrip('football', liveState.football.data.matches);
+    }
+  };
+
+  getSelect('fb-home-team').addEventListener('change', syncFootballManualSelection);
+  getSelect('fb-away-team').addEventListener('change', syncFootballManualSelection);
 
   getSelect('bb-home-team').addEventListener('change', () => {
     autoPairBasketballOpponent('home');
