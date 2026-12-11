@@ -72,9 +72,13 @@ let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
 let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
-let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' = 'all';
+let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' | 'late-sets' | 'dip-snipe' | 'ev-now' = 'all';
 let ttFarmStrictFilter = true;
-let ttLeagueFilter: 'all' | 'tt-cup' | 'liga-pro' | 'setka' | 'wtt' = 'all';
+let ttFarmAutoScanTimer: number | null = null;
+let ttFarmPingEnabled = true;
+const ttFarmSeenIds = new Set<string>();
+let ttFarmNewIds = new Set<string>();
+let ttLeagueFilter: 'all' | 'high-stability' | 'tt-cup' | 'liga-pro' | 'setka' | 'wtt' | 'tt-elite' = 'all';
 const TT_BUILDER_STORAGE_KEY = 'sports_prob_calc_tt_builder_v1';
 const TT_LADDER_STORAGE_KEY = 'sports_prob_calc_tt_farm_ladder_v1';
 const TT_JOURNAL_STORAGE_KEY = 'sports_prob_calc_tt_farm_journal_v1';
@@ -3106,11 +3110,43 @@ function applyTableTennisMatch(m: TableTennisMatch): void {
 function matchesTtLeagueFilter(leagueName: string): boolean {
   if (ttLeagueFilter === 'all') return true;
   const lg = leagueName.toLowerCase();
+  if (ttLeagueFilter === 'high-stability') {
+    return (
+      lg.includes('wtt') ||
+      lg.includes('star contender') ||
+      lg.includes('champions') ||
+      lg.includes('liga pro') ||
+      lg.includes('czech')
+    );
+  }
   if (ttLeagueFilter === 'tt-cup') return lg.includes('tt cup') || lg.includes('tt-cup');
   if (ttLeagueFilter === 'liga-pro') return lg.includes('liga pro') || lg.includes('czech');
   if (ttLeagueFilter === 'setka') return lg.includes('setka');
+  if (ttLeagueFilter === 'tt-elite') return lg.includes('elite');
   if (ttLeagueFilter === 'wtt') return lg.includes('wtt') || lg.includes('star contender') || lg.includes('champions');
   return true;
+}
+
+function playTtFarmPing(): void {
+  if (!ttFarmPingEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.11);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.23);
+  } catch {
+    // Ignore autoplay/browser audio restrictions
+  }
 }
 
 function detectTableTennisMomentumAlerts(matches: TableTennisMatch[]): void {
@@ -3506,18 +3542,46 @@ function renderTableTennisSet2Farm(): void {
   const safeCount = allFarm.filter((p) => p.tier === 'safe').length;
   const valCount = allFarm.filter((p) => p.tier === 'value').length;
   const set1Count = allFarm.filter((p) => p.window === 'set1-live').length;
+  const lateCount = allFarm.filter((p) => p.window === 'set3-live' || p.window === 'set4-live').length;
+  const dipCount = allFarm.filter((p) => p.momentumTag === 'EARLY DIP SNIPE').length;
+  const evNowCount = allFarm.filter((p) => p.isPlusEvNow).length;
   const strictSuffix = ttFarmStrictFilter && hiddenByStrict > 0 ? ` • ${hiddenByStrict} coin-flip/tilt hidden` : '';
   statusEl.textContent =
     allFarm.length > 0
-      ? `${safeCount} Safe • ${valCount} Value • ${set1Count} Set 1 Live${strictSuffix}`
+      ? `${safeCount} Safe • ${valCount} Value • ${lateCount} S3/S4 • ${dipCount} Dip • ${evNowCount} +EV Now${strictSuffix}`
       : hiddenByStrict > 0
         ? `0 clean spots (${hiddenByStrict} coin-flip/tilt hidden — toggle filter to view)`
-        : 'No Set 2 Farm spots yet';
+        : 'No Farm spots yet';
+
+  // Detect brand-new high-priority spots (for 15s Auto-Scan highlight & optional ping)
+  const hadPrior = ttFarmSeenIds.size > 0;
+  const newlyDetected = new Set<string>();
+  let shouldPing = false;
+  for (const p of allFarm) {
+    if (!ttFarmSeenIds.has(p.id)) {
+      ttFarmSeenIds.add(p.id);
+      if (hadPrior) {
+        newlyDetected.add(p.id);
+        if (p.momentumTag === 'EARLY DIP SNIPE' || p.window === 'set1-live' || p.isPlusEvNow) {
+          shouldPing = true;
+        }
+      }
+    }
+  }
+  if (newlyDetected.size > 0) {
+    ttFarmNewIds = newlyDetected;
+    if (shouldPing && ttFarmAutoScanTimer !== null) {
+      playTtFarmPing();
+    }
+  }
 
   const filtered = allFarm.filter((p) => {
     if (ttFarmFilter === 'safe') return p.tier === 'safe';
     if (ttFarmFilter === 'value') return p.tier === 'value';
     if (ttFarmFilter === 'set1-live') return p.window === 'set1-live';
+    if (ttFarmFilter === 'late-sets') return p.window === 'set3-live' || p.window === 'set4-live';
+    if (ttFarmFilter === 'dip-snipe') return p.momentumTag === 'EARLY DIP SNIPE';
+    if (ttFarmFilter === 'ev-now') return Boolean(p.isPlusEvNow);
     return true;
   });
 
@@ -3525,35 +3589,68 @@ function renderTableTennisSet2Farm(): void {
   if (filtered.length === 0) {
     const emptyMsg =
       ttFarmFilter === 'set1-live'
-        ? 'No matches currently in Set 1 — switch to "All Farm" or "Safe Farm (70%+)" to see upcoming Advance Set 2 spots.'
-        : 'No matching 2nd Set Farmville spots right now — click Refresh Farm.';
+        ? 'No matches currently in Set 1 — switch to "All Farm" or "Safe (70%+)" to see other live & upcoming spots.'
+        : ttFarmFilter === 'late-sets'
+          ? 'No Set 3 / Set 4 live spots right now (2–0 Sweep, 1–1 Tight Over, or 0–2 Bounce-Back).'
+          : ttFarmFilter === 'dip-snipe'
+            ? 'No Early Dip Snipe (favorite down 2–4 pts early) spots right now — enable Auto-Scan 15s to catch them live.'
+            : ttFarmFilter === 'ev-now'
+              ? 'No live 1xBet odds currently above target minimum — watch "All Farm" for Target ≥ odds.'
+              : 'No matching Table Tennis Farmville spots right now — click Refresh Farm.';
     listEl.innerHTML = `<span class="match-empty">${emptyMsg}</span>`;
     return;
   }
 
-  for (const p of filtered.slice(0, 12)) {
+  for (const p of filtered.slice(0, 16)) {
     const card = document.createElement('div');
+    const isNew = ttFarmNewIds.has(p.id);
     card.className = p.state === 'live' ? 'pick-card is-live' : 'pick-card';
+    if (p.isPlusEvNow || isNew) {
+      card.style.boxShadow = p.isPlusEvNow
+        ? '0 0 0 1px rgba(52, 211, 153, 0.55)'
+        : '0 0 0 1px rgba(96, 165, 250, 0.5)';
+    }
 
-    const tierLabel = p.tier === 'safe' ? 'SAFE FARM' : 'VALUE FARM';
-    const tierClass = p.tier === 'safe' ? 'val-bet' : 'live-val';
+    const targetSetNum = p.targetSet ?? 2;
+    const tierLabel = p.isPlusEvNow
+      ? '+EV NOW'
+      : p.momentumTag === 'EARLY DIP SNIPE'
+        ? 'DIP SNIPE'
+        : p.tier === 'safe'
+          ? 'SAFE FARM'
+          : 'VALUE FARM';
+    const tierClass = p.isPlusEvNow || p.tier === 'safe' ? 'val-bet' : 'live-val';
     const windowLabel =
       p.window === 'set1-live'
-        ? `SET 1 LIVE (${p.currentSetP1}–${p.currentSetP2}) → SET 2`
+        ? `SET 1 LIVE (${p.currentSetP1}–${p.currentSetP2}) → SET ${targetSetNum}`
         : p.window === 'set2-live'
           ? `SET 2 LIVE (${p.currentSetP1}–${p.currentSetP2})`
-          : `ADVANCE SET 2 • ${p.statusText}`;
+          : p.window === 'set3-live'
+            ? `SET 3 LIVE (${p.currentSetP1}–${p.currentSetP2})`
+            : p.window === 'set4-live'
+              ? `SET 4 LIVE (${p.currentSetP1}–${p.currentSetP2})`
+              : `ADVANCE SET 2 • ${p.statusText}`;
     const scoreBadge =
       p.state === 'live'
         ? `<span class="pick-score-badge">S ${p.setsP1}–${p.setsP2} (${p.currentSetP1}–${p.currentSetP2})</span>`
         : '';
     const momHtml = p.momentumTag ? `<span class="tt-momentum-pill">${p.momentumTag}</span>` : '';
+    const circuitHtml = p.circuitTier
+      ? `<span class="tt-momentum-pill" style="opacity:0.85;">${p.circuitTier}</span>`
+      : '';
+    const newHtml = isNew ? `<span class="tt-lag-pill">NEW</span>` : '';
     const lagAlert = ttMomentumAlerts.get(p.matchId);
     const lagHtml = lagAlert ? `<span class="tt-lag-pill">${lagAlert}</span>` : '';
+    const liveOddsMetric =
+      p.liveBookOdds && p.liveBookOdds > 1.01
+        ? `<span class="${p.isPlusEvNow ? 'pos' : ''}">1xBet ${p.liveBookOdds.toFixed(2)}${
+            p.liveEv !== null && p.liveEv !== undefined ? ` (${p.liveEv >= 0 ? '+' : ''}${(p.liveEv * 100).toFixed(1)}% EV)` : ''
+          }</span>`
+        : '';
 
     card.innerHTML = `
       <div class="pick-card-top">
-        <span class="pick-league-pill">${p.league} • ${p.strategyTag}${momHtml}${lagHtml}</span>
+        <span class="pick-league-pill">${p.league} • ${p.strategyTag}${circuitHtml}${momHtml}${newHtml}${lagHtml}</span>
         <span class="pick-verdict-pill ${tierClass}">${tierLabel}</span>
       </div>
       <div class="pick-matchup">
@@ -3568,7 +3665,8 @@ function renderTableTennisSet2Farm(): void {
         <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
         <span>Fair ${p.fairOdds.toFixed(2)}</span>
         <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
-        <span>S2 Proj ${p.expectedSet2Total.toFixed(1)} pts</span>
+        ${liveOddsMetric}
+        <span>S${targetSetNum} Proj ${p.expectedSet2Total.toFixed(1)} pts</span>
       </div>
       <p class="pick-summary">${p.summary}</p>
       <div class="pick-card-foot">
@@ -3577,7 +3675,7 @@ function renderTableTennisSet2Farm(): void {
           <button type="button" class="btn ghost small farm-log-win-btn" title="Log as Won in Farmville ROI Journal">✓ Won</button>
           <button type="button" class="btn ghost small farm-log-loss-btn" title="Log as Lost in Farmville ROI Journal">✕ Lost</button>
           <button type="button" class="btn ghost small farm-add-slip-btn">+ Add to Slip</button>
-          <button type="button" class="btn secondary small farm-load-set2-btn">Load Set 2</button>
+          <button type="button" class="btn secondary small farm-load-set2-btn">Load Set ${targetSetNum}</button>
         </div>
       </div>
     `;
@@ -3613,7 +3711,7 @@ function renderTableTennisSet2Farm(): void {
       const match = ttLiveData?.matches.find((m) => m.id === p.matchId);
       if (match) {
         applyTableTennisMatch(match);
-        ttMarketScope = 2;
+        ttMarketScope = p.targetSet ?? 2;
         getSelect('tt-strength-mode').value = 'direct';
         getEl('tt-elo-fields').classList.add('hidden');
         getEl('tt-direct-fields').classList.remove('hidden');
@@ -7403,23 +7501,62 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   getEl('tt-farm-refresh').addEventListener('click', () => void loadTableTennisFeed(true));
-  const ttFarmFilters: Array<{ id: string; mode: 'all' | 'safe' | 'value' | 'set1-live' }> = [
+  const ttFarmFilters: Array<{
+    id: string;
+    mode: 'all' | 'safe' | 'value' | 'set1-live' | 'late-sets' | 'dip-snipe' | 'ev-now';
+  }> = [
     { id: 'tt-farm-all', mode: 'all' },
     { id: 'tt-farm-safe', mode: 'safe' },
     { id: 'tt-farm-value', mode: 'value' },
     { id: 'tt-farm-set1', mode: 'set1-live' },
+    { id: 'tt-farm-late', mode: 'late-sets' },
+    { id: 'tt-farm-dip', mode: 'dip-snipe' },
+    { id: 'tt-farm-evnow', mode: 'ev-now' },
   ];
   for (const item of ttFarmFilters) {
-    getEl(item.id).addEventListener('click', () => {
+    document.getElementById(item.id)?.addEventListener('click', () => {
       ttFarmFilter = item.mode;
       for (const other of ttFarmFilters) {
+        const el = document.getElementById(other.id);
+        if (!el) continue;
         const active = other.mode === item.mode;
-        getEl(other.id).classList.toggle('active', active);
-        getEl(other.id).setAttribute('aria-pressed', String(active));
+        el.classList.toggle('active', active);
+        el.setAttribute('aria-pressed', String(active));
       }
       renderTableTennisSet2Farm();
     });
   }
+
+  // Table Tennis Farm 15s Auto-Scan & Ping Alert toggles
+  document.getElementById('tt-farm-autoscan')?.addEventListener('click', (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    if (ttFarmAutoScanTimer !== null) {
+      window.clearInterval(ttFarmAutoScanTimer);
+      ttFarmAutoScanTimer = null;
+      btn.classList.remove('active');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = 'Auto-Scan 15s: OFF';
+    } else {
+      btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
+      btn.textContent = 'Auto-Scan 15s: ON';
+      void loadTableTennisFeed(true);
+      ttFarmAutoScanTimer = window.setInterval(() => {
+        if (!document.hidden && !getEl('panel-table-tennis').classList.contains('hidden')) {
+          void loadTableTennisFeed(true);
+        }
+      }, 15_000);
+    }
+  });
+
+  document.getElementById('tt-farm-ping')?.addEventListener('click', (ev) => {
+    ttFarmPingEnabled = !ttFarmPingEnabled;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.classList.toggle('active', ttFarmPingEnabled);
+    btn.setAttribute('aria-pressed', String(ttFarmPingEnabled));
+    btn.textContent = ttFarmPingEnabled ? 'Ping: ON' : 'Ping: OFF';
+    if (ttFarmPingEnabled) playTtFarmPing();
+  });
   getSelect('tt-section-select').addEventListener('change', (ev) => {
     const val = (ev.target as HTMLSelectElement).value;
     applyTableTennisSectionView(val);
@@ -7437,12 +7574,12 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTtToggle('tt-farm-body', 'tt-farm-toggle');
   bindTtToggle('tt-matches-body', 'tt-matches-toggle');
 
-  // Table Tennis League Filter chips
+  // Table Tennis League / Circuit Filter chips (synced across main bar & Farm bar)
   document.querySelectorAll<HTMLButtonElement>('[data-tt-league]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ttLeagueFilter = (btn.dataset.ttLeague || 'all') as typeof ttLeagueFilter;
       document.querySelectorAll<HTMLButtonElement>('[data-tt-league]').forEach((b) => {
-        const active = b === btn;
+        const active = (b.dataset.ttLeague || 'all') === ttLeagueFilter;
         b.classList.toggle('active', active);
         b.setAttribute('aria-pressed', String(active));
       });

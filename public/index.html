@@ -1410,24 +1410,41 @@
         <div class="card picks-board-card" id="tt-farmville-card">
           <div class="card-header">
             <div>
-              <h2>2nd Set Farmville Strats (Advance Set 2 Scanner)</h2>
-              <p class="subtitle" style="margin-top: 0.15rem;">Separate Set 2 strategy board — Safe Farm (70%+ LIYAMADO +2.5/+3.5 Safety HC, ~1.20–1.55) &amp; Value Farm (1.60–2.10)</p>
+              <h2>Table Tennis Farmville Strats (Set 2 / 3 / 4 &amp; Early Dip Sniper)</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Safe Farm (70%+ LIYAMADO Safety HC), Set 3/4 Live (2–0 Sweep &amp; 1–1 Tight Over), Early Dip Snipe &amp; live 1xBet +EV NOW alerts</p>
             </div>
             <div class="live-toolbar">
-              <div class="mode-toggle" role="group" aria-label="2nd Set Farmville filter">
+              <div class="mode-toggle" role="group" aria-label="Table Tennis Farmville filter">
                 <button id="tt-farm-all" class="chip active" type="button" aria-pressed="true">All Farm</button>
-                <button id="tt-farm-safe" class="chip" type="button" aria-pressed="false">Safe Farm (70%+)</button>
-                <button id="tt-farm-value" class="chip" type="button" aria-pressed="false">Value Farm (1.60–2.10)</button>
-                <button id="tt-farm-set1" class="chip" type="button" aria-pressed="false">Set 1 Live → Set 2</button>
+                <button id="tt-farm-safe" class="chip" type="button" aria-pressed="false">Safe (70%+)</button>
+                <button id="tt-farm-value" class="chip" type="button" aria-pressed="false">Value</button>
+                <button id="tt-farm-set1" class="chip" type="button" aria-pressed="false">Set 1 → 2</button>
+                <button id="tt-farm-late" class="chip" type="button" aria-pressed="false">Set 3/4 Live</button>
+                <button id="tt-farm-dip" class="chip" type="button" aria-pressed="false">Early Dip Snipe</button>
+                <button id="tt-farm-evnow" class="chip" type="button" aria-pressed="false">+EV Now</button>
               </div>
               <button id="tt-farm-strict" class="chip active" type="button" aria-pressed="true" title="Auto-hide 50/50 pre-game coin-flips and blowout-tilted Set 1 losers">No Coin-Flips / Tilt: ON</button>
+              <button id="tt-farm-autoscan" class="chip" type="button" aria-pressed="false" title="Auto-refresh Table Tennis Farm every 15 seconds">Auto-Scan 15s: OFF</button>
+              <button id="tt-farm-ping" class="chip active" type="button" aria-pressed="true" title="Play a subtle ping when a new Early Dip Snipe, Set 1→2, or +EV NOW spot appears">Ping: ON</button>
               <button id="tt-farm-best-double" class="btn secondary small" type="button">+ Best 2-Leg Safe Double</button>
-              <span id="tt-farm-status" class="badge">Scanning Set 2 Farm spots...</span>
+              <span id="tt-farm-status" class="badge">Scanning Farm spots...</span>
               <button id="tt-farm-refresh" class="btn ghost small" type="button">Refresh Farm</button>
               <button id="tt-farm-toggle" class="btn ghost small" type="button" aria-expanded="false">▸ Show</button>
             </div>
           </div>
           <div id="tt-farm-body" class="hidden">
+            <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.75rem; padding-bottom:0.55rem; border-bottom:1px solid rgba(255,255,255,0.07);">
+              <span class="subtitle" style="margin:0; font-size:0.78rem;">Circuit Filter:</span>
+              <div class="mode-toggle" id="tt-farm-circuit-bar" role="group" aria-label="Filter Table Tennis Farm by circuit">
+                <button type="button" class="chip active" data-tt-league="all" aria-pressed="true">All Circuits</button>
+                <button type="button" class="chip" data-tt-league="high-stability" aria-pressed="false">High Stability (WTT/Czech)</button>
+                <button type="button" class="chip" data-tt-league="wtt" aria-pressed="false">WTT</button>
+                <button type="button" class="chip" data-tt-league="liga-pro" aria-pressed="false">Czech Liga Pro</button>
+                <button type="button" class="chip" data-tt-league="tt-cup" aria-pressed="false">TT Cup</button>
+                <button type="button" class="chip" data-tt-league="setka" aria-pressed="false">Setka Cup</button>
+                <button type="button" class="chip" data-tt-league="tt-elite" aria-pressed="false">TT Elite</button>
+              </div>
+            </div>
             <!-- FARMVILLE COMPOUNDING / LADDER TRACKER -->
             <div class="tt-ladder-box" id="tt-farm-ladder">
               <div class="tt-ladder-top">

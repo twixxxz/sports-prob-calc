@@ -4164,7 +4164,8 @@ export interface TableTennisSet2FarmPick {
   player2: string;
   favoriteName: string;
   state: 'live' | 'pre';
-  window: 'set1-live' | 'set2-live' | 'pre';
+  window: 'set1-live' | 'set2-live' | 'set3-live' | 'set4-live' | 'pre';
+  targetSet?: number;
   statusText: string;
   setsP1: number;
   setsP2: number;
@@ -4173,14 +4174,37 @@ export interface TableTennisSet2FarmPick {
   set1Score: string | null;
   tier: 'safe' | 'value';
   strategyTag: string;
-  momentumTag?: 'DOMINANCE CARRYOVER' | 'LIYAMADO BOUNCE-BACK' | 'SET 1 DOMINANCE' | null;
+  momentumTag?:
+    | 'DOMINANCE CARRYOVER'
+    | 'LIYAMADO BOUNCE-BACK'
+    | 'SET 1 DOMINANCE'
+    | '2-0 SWEEP CARRYOVER'
+    | '1-1 TIGHT OVER'
+    | '0-2 BOUNCE-BACK'
+    | 'EARLY DIP SNIPE'
+    | null;
+  circuitTier?: 'HIGH' | 'MED' | 'VOLATILE';
   isCoinFlip?: boolean;
   isTiltRisk?: boolean;
   pickLabel: string;
-  marketGroup: 'Set 2 Safety HC' | 'Set 2 Winner' | 'Set 2 Handicap' | 'Set 2 Total';
+  marketGroup:
+    | 'Set 2 Safety HC'
+    | 'Set 2 Winner'
+    | 'Set 2 Handicap'
+    | 'Set 2 Total'
+    | 'Set 3 Safety HC'
+    | 'Set 3 Winner'
+    | 'Set 3 Total'
+    | 'Set 4 Safety HC'
+    | 'Set 4 Winner'
+    | 'Set 4 Total'
+    | 'Early Dip Snipe';
   modelProb: number;
   fairOdds: number;
   targetMinOdds: number;
+  liveBookOdds?: number | null;
+  liveEv?: number | null;
+  isPlusEvNow?: boolean;
   expectedSet2Total: number;
   expectedSet2Margin: number;
   p1PointProb: number;
@@ -4609,21 +4633,35 @@ export function buildTableTennisSuggestions(matches: TableTennisMatch[]): TableT
   return out;
 }
 
-export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): TableTennisSet2FarmPick[] {
+function classifyTableTennisCircuit(leagueName: string): 'HIGH' | 'MED' | 'VOLATILE' {
+  const lg = leagueName.toLowerCase();
+  if (lg.includes('wtt') || lg.includes('star contender') || lg.includes('champions') || lg.includes('czech') || lg.includes('liga pro')) {
+    return 'HIGH';
+  }
+  if (lg.includes('tt cup') || lg.includes('tt-cup')) {
+    return 'MED';
+  }
+  return 'VOLATILE';
+}
+
+export function buildTableTennisSet2FarmPicks(
+  matches: TableTennisMatch[],
+  options?: { includeLaterSets?: boolean },
+): TableTennisSet2FarmPick[] {
+  const includeLaterSets = options?.includeLaterSets ?? false;
   const out: TableTennisSet2FarmPick[] = [];
 
   for (const m of matches) {
     const isLive = m.state === 'live';
     const completedSets = isLive ? m.setsP1 + m.setsP2 : 0;
-    // Skip matches where Set 2 is already finished
-    if (isLive && completedSets >= 2) continue;
+    const maxSets = m.bestOf ?? 5;
+    const setsToWin = Math.ceil(maxSets / 2);
+    if (isLive && (m.setsP1 >= setsToWin || m.setsP2 >= setsToWin)) continue;
+    // Skip matches where Set 2 is already finished unless extended Set 3/4 scanning is enabled
+    if (isLive && completedSets >= 2 && !includeLaterSets) continue;
+    if (isLive && completedSets >= 4) continue;
 
-    const window: TableTennisSet2FarmPick['window'] = !isLive
-      ? 'pre'
-      : completedSets === 0
-        ? 'set1-live'
-        : 'set2-live';
-
+    const circuitTier = classifyTableTennisCircuit(m.league);
     const completedP1 = m.setScores.reduce((acc, s) => acc + s.p1, 0);
     const completedP2 = m.setScores.reduce((acc, s) => acc + s.p2, 0);
     const totalPtsPlayed = completedP1 + completedP2 + (isLive ? m.currentSetP1 + m.currentSetP2 : 0);
@@ -4638,13 +4676,312 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
 
     const favIsP1 = p1PointProb >= 0.5;
     const favName = favIsP1 ? m.player1 : m.player2;
+    const preFavIsP1 = oddsPrior >= 0.5;
+    const hasPreFavorite = Math.abs(oddsPrior - 0.5) >= 0.015;
     const set1Obj = m.setScores.find((s) => s.set === 1);
     const set1Score = set1Obj ? `${set1Obj.p1}–${set1Obj.p2}` : null;
 
+    // Helper to match real 1xBet live odds onto a Farm pick when available
+    const matchLiveBookOdds = (
+      kind: 'fav-ml' | 'fav-hc' | 'over' | 'under',
+      favLine?: number,
+    ): number | null => {
+      if (kind === 'fav-ml') {
+        return favIsP1 ? m.odds.p1Win : m.odds.p2Win;
+      }
+      if (kind === 'fav-hc' && m.odds.handicapLine !== null) {
+        const expectedP1Line = favIsP1 ? (favLine ?? 0) : -(favLine ?? 0);
+        if (Math.abs(m.odds.handicapLine - expectedP1Line) <= 1.0) {
+          return favIsP1 ? m.odds.p1HandicapOdds : m.odds.p2HandicapOdds;
+        }
+      }
+      if (kind === 'over' && m.odds.overOdds && m.odds.totalLine !== null && m.odds.totalLine <= 22.5) {
+        return m.odds.overOdds;
+      }
+      if (kind === 'under' && m.odds.underOdds && m.odds.totalLine !== null && m.odds.totalLine <= 22.5) {
+        return m.odds.underOdds;
+      }
+      return null;
+    };
+
+    const makeOddsMeta = (prob: number, targetMult: number, liveBookOdds: number | null) => {
+      const fairOdds = Number((1 / prob).toFixed(2));
+      const targetMinOdds = Number((fairOdds * targetMult).toFixed(2));
+      const liveEv = liveBookOdds && liveBookOdds > 1.01 ? Number((prob * liveBookOdds - 1).toFixed(4)) : null;
+      const isPlusEvNow = liveBookOdds !== null && liveBookOdds >= targetMinOdds;
+      return { fairOdds, targetMinOdds, liveBookOdds, liveEv, isPlusEvNow };
+    };
+
+    // A) EARLY DIP SNIPE (Live Set 1–4): Clear favorite falls behind early (2–4 pts down, opponent <= 6 pts)
+    if (includeLaterSets && isLive && (Math.abs(p1PointProb - 0.5) >= 0.022 || Math.abs(oddsPrior - 0.5) >= 0.03)) {
+      const favCur = favIsP1 ? m.currentSetP1 : m.currentSetP2;
+      const dogCur = favIsP1 ? m.currentSetP2 : m.currentSetP1;
+      const deficit = dogCur - favCur;
+      const curSetNum = completedSets + 1;
+      if (deficit >= 2 && deficit <= 4 && dogCur >= 3 && dogCur <= 6 && curSetNum <= 4) {
+        const dipSet = computeTableTennisSingleSetMarkets({
+          p1PointProb,
+          setNumber: curSetNum,
+          pointHandicapLine: favIsP1 ? 2.5 : -2.5,
+          totalPointsLine: 18.5,
+          isLive: true,
+          completedSets,
+          currentSetP1Pts: m.currentSetP1,
+          currentSetP2Pts: m.currentSetP2,
+        });
+        const favWinProb = favIsP1 ? dipSet.p1SetWin : dipSet.p2SetWin;
+        const getDipHc = (favLine: number): number | null => {
+          const p1Line = favIsP1 ? favLine : -favLine;
+          const row = dipSet.pointHandicapLadder.find((r) => Math.abs(r.p1Line - p1Line) < 0.01);
+          return row ? (favIsP1 ? row.p1CoverProb : row.p2CoverProb) : null;
+        };
+        const hcProb25 = getDipHc(2.5);
+        const hcProb35 = getDipHc(3.5);
+        const dipChoice =
+          hcProb25 !== null && hcProb25 >= 0.52
+            ? { label: `Set ${curSetNum}: ${favName} +2.5 Pts`, prob: hcProb25, line: 2.5, isHc: true }
+            : hcProb35 !== null && hcProb35 >= 0.58
+              ? { label: `Set ${curSetNum}: ${favName} +3.5 Pts`, prob: hcProb35, line: 3.5, isHc: true }
+              : favWinProb >= 0.42
+                ? { label: `Set ${curSetNum}: ${favName} Winner`, prob: favWinProb, line: 0, isHc: false }
+                : null;
+        if (dipChoice) {
+          const liveBookOdds = dipChoice.isHc ? matchLiveBookOdds('fav-hc', dipChoice.line) : matchLiveBookOdds('fav-ml');
+          const om = makeOddsMeta(dipChoice.prob, 1.03, liveBookOdds);
+          const dipWindow: TableTennisSet2FarmPick['window'] =
+            curSetNum === 1 ? 'set1-live' : curSetNum === 2 ? 'set2-live' : curSetNum === 3 ? 'set3-live' : 'set4-live';
+          out.push({
+            id: `tt-farm-dip-${m.id}-s${curSetNum}`,
+            matchId: m.id,
+            league: m.league,
+            player1: m.player1,
+            player2: m.player2,
+            favoriteName: favName,
+            state: 'live',
+            window: dipWindow,
+            targetSet: curSetNum,
+            statusText: m.statusText,
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+            set1Score,
+            tier: dipChoice.prob >= 0.68 ? 'safe' : 'value',
+            strategyTag: 'EARLY DIP SNIPE',
+            momentumTag: 'EARLY DIP SNIPE',
+            circuitTier,
+            isCoinFlip: false,
+            isTiltRisk: false,
+            pickLabel: dipChoice.label,
+            marketGroup: 'Early Dip Snipe',
+            modelProb: dipChoice.prob,
+            fairOdds: om.fairOdds,
+            targetMinOdds: om.targetMinOdds,
+            liveBookOdds: om.liveBookOdds,
+            liveEv: om.liveEv,
+            isPlusEvNow: om.isPlusEvNow,
+            expectedSet2Total: Number(dipSet.expectedTotalPoints.toFixed(1)),
+            expectedSet2Margin: Number(dipSet.expectedMargin.toFixed(1)),
+            p1PointProb: Number(p1PointProb.toFixed(4)),
+            summary: `Set ${curSetNum} Early Dip (${m.currentSetP1}–${m.currentSetP2}): ${favName} down ${deficit} early — 1xBet live line overreacts • Take ≥${om.targetMinOdds.toFixed(2)}`,
+            directUrl: m.directUrl,
+          });
+        }
+      }
+    }
+
+    // B) EXTENDED SET 3 & SET 4 LIVE FARM (completedSets === 2 or 3)
+    if (isLive && completedSets >= 2) {
+      const targetSet = completedSets + 1; // 3 or 4
+      const lateWindow: TableTennisSet2FarmPick['window'] = targetSet === 3 ? 'set3-live' : 'set4-live';
+      const lateMkt = computeTableTennisSingleSetMarkets({
+        p1PointProb,
+        setNumber: targetSet,
+        pointHandicapLine: favIsP1 ? 2.5 : -2.5,
+        totalPointsLine: 18.5,
+        isLive: true,
+        completedSets,
+        currentSetP1Pts: m.currentSetP1,
+        currentSetP2Pts: m.currentSetP2,
+      });
+      const getLateHcProb = (favLine: number): number | null => {
+        const p1Line = favIsP1 ? favLine : -favLine;
+        const row = lateMkt.pointHandicapLadder.find((r) => Math.abs(r.p1Line - p1Line) < 0.01);
+        return row ? (favIsP1 ? row.p1CoverProb : row.p2CoverProb) : null;
+      };
+      const favLateWin = favIsP1 ? lateMkt.p1SetWin : lateMkt.p2SetWin;
+
+      const ptDiffFav = favIsP1 ? completedP1 - completedP2 : completedP2 - completedP1;
+      const favSets = favIsP1 ? m.setsP1 : m.setsP2;
+      const dogSets = favIsP1 ? m.setsP2 : m.setsP1;
+      const isTwoZeroSweep = favSets === 2 && dogSets === 0 && ptDiffFav >= 5;
+      const isOneOneTight =
+        m.setsP1 === 1 &&
+        m.setsP2 === 1 &&
+        m.setScores.length >= 2 &&
+        m.setScores.slice(0, 2).every((s) => s.p1 + s.p2 >= 19);
+      const preFavSets = preFavIsP1 ? m.setsP1 : m.setsP2;
+      const preDogSets = preFavIsP1 ? m.setsP2 : m.setsP1;
+      const isZeroTwoBounce =
+        hasPreFavorite &&
+        Math.abs(oddsPrior - 0.5) >= 0.035 &&
+        preFavSets === 0 &&
+        preDogSets === 2 &&
+        m.setScores.length >= 2 &&
+        m.setScores.slice(0, 2).every((s) => Math.abs(s.p1 - s.p2) <= 3);
+
+      // 1) 2-0 Sweep Carryover or Set 3/4 Safe Safety HC
+      if (isTwoZeroSweep || (favSets > dogSets && ptDiffFav >= 4)) {
+        const p25 = getLateHcProb(2.5);
+        const p15 = getLateHcProb(1.5);
+        const prob = p25 !== null && p25 >= 0.7 && p25 <= 0.92 ? p25 : p15 !== null && p15 >= 0.68 ? p15 : favLateWin;
+        if (prob >= 0.68 && prob <= 0.92) {
+          const isMl = prob === favLateWin;
+          const lineUsed = prob === p25 ? 2.5 : 1.5;
+          const liveBookOdds = isMl ? matchLiveBookOdds('fav-ml') : matchLiveBookOdds('fav-hc', lineUsed);
+          const om = makeOddsMeta(prob, 1.03, liveBookOdds);
+          out.push({
+            id: `tt-farm-late-safe-${m.id}-s${targetSet}`,
+            matchId: m.id,
+            league: m.league,
+            player1: m.player1,
+            player2: m.player2,
+            favoriteName: favName,
+            state: 'live',
+            window: lateWindow,
+            targetSet,
+            statusText: m.statusText,
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+            set1Score,
+            tier: 'safe',
+            strategyTag: isTwoZeroSweep ? `2–0 SWEEP S${targetSet}` : `SET ${targetSet} SAFETY`,
+            momentumTag: isTwoZeroSweep ? '2-0 SWEEP CARRYOVER' : 'DOMINANCE CARRYOVER',
+            circuitTier,
+            isCoinFlip: false,
+            isTiltRisk: false,
+            pickLabel: isMl ? `Set ${targetSet}: ${favName} Winner` : `Set ${targetSet}: ${favName} +${lineUsed} Pts`,
+            marketGroup: targetSet === 3 ? (isMl ? 'Set 3 Winner' : 'Set 3 Safety HC') : isMl ? 'Set 4 Winner' : 'Set 4 Safety HC',
+            modelProb: prob,
+            fairOdds: om.fairOdds,
+            targetMinOdds: om.targetMinOdds,
+            liveBookOdds: om.liveBookOdds,
+            liveEv: om.liveEv,
+            isPlusEvNow: om.isPlusEvNow,
+            expectedSet2Total: Number(lateMkt.expectedTotalPoints.toFixed(1)),
+            expectedSet2Margin: Number(lateMkt.expectedMargin.toFixed(1)),
+            p1PointProb: Number(p1PointProb.toFixed(4)),
+            summary: `Set ${targetSet} Live (${m.setsP1}–${m.setsP2}, pt diff +${ptDiffFav}): ${favName} rolling • Take ≥${om.targetMinOdds.toFixed(2)}`,
+            directUrl: m.directUrl,
+          });
+        }
+      }
+
+      // 2) 1-1 Tight Split -> Set 3 Over 17.5 / 18.5 Pts
+      if (isOneOneTight) {
+        const ovRow =
+          lateMkt.totalPointsLadder.find((r) => Math.abs(r.line - 17.5) < 0.01 && r.overProb >= 0.62) ??
+          lateMkt.totalPointsLadder.find((r) => Math.abs(r.line - 18.5) < 0.01 && r.overProb >= 0.54);
+        if (ovRow) {
+          const liveBookOdds = matchLiveBookOdds('over');
+          const om = makeOddsMeta(ovRow.overProb, 1.03, liveBookOdds);
+          out.push({
+            id: `tt-farm-late-ov-${m.id}-s${targetSet}`,
+            matchId: m.id,
+            league: m.league,
+            player1: m.player1,
+            player2: m.player2,
+            favoriteName: favName,
+            state: 'live',
+            window: lateWindow,
+            targetSet,
+            statusText: m.statusText,
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+            set1Score,
+            tier: ovRow.overProb >= 0.68 ? 'safe' : 'value',
+            strategyTag: '1–1 TIGHT SET 3 OVER',
+            momentumTag: '1-1 TIGHT OVER',
+            circuitTier,
+            isCoinFlip: false,
+            isTiltRisk: false,
+            pickLabel: `Set ${targetSet}: Over ${ovRow.line} Pts`,
+            marketGroup: targetSet === 3 ? 'Set 3 Total' : 'Set 4 Total',
+            modelProb: ovRow.overProb,
+            fairOdds: om.fairOdds,
+            targetMinOdds: om.targetMinOdds,
+            liveBookOdds: om.liveBookOdds,
+            liveEv: om.liveEv,
+            isPlusEvNow: om.isPlusEvNow,
+            expectedSet2Total: Number(lateMkt.expectedTotalPoints.toFixed(1)),
+            expectedSet2Margin: Number(lateMkt.expectedMargin.toFixed(1)),
+            p1PointProb: Number(p1PointProb.toFixed(4)),
+            summary: `1–1 tight split (both sets 19+ pts) • Proj Set ${targetSet} ${lateMkt.expectedTotalPoints.toFixed(1)} pts • Take ≥${om.targetMinOdds.toFixed(2)}`,
+            directUrl: m.directUrl,
+          });
+        }
+      }
+
+      // 3) 0-2 Close-Sets Pre-Fav Bounce-Back (Set 3 Value)
+      if (isZeroTwoBounce) {
+        const preFavName = preFavIsP1 ? m.player1 : m.player2;
+        const preFavWin = preFavIsP1 ? lateMkt.p1SetWin : lateMkt.p2SetWin;
+        if (preFavWin >= 0.48) {
+          const liveBookOdds = preFavIsP1 ? m.odds.p1Win : m.odds.p2Win;
+          const om = makeOddsMeta(preFavWin, 1.04, liveBookOdds);
+          out.push({
+            id: `tt-farm-late-bounce-${m.id}-s${targetSet}`,
+            matchId: m.id,
+            league: m.league,
+            player1: m.player1,
+            player2: m.player2,
+            favoriteName: preFavName,
+            state: 'live',
+            window: lateWindow,
+            targetSet,
+            statusText: m.statusText,
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+            set1Score,
+            tier: 'value',
+            strategyTag: '0–2 FAV BOUNCE-BACK',
+            momentumTag: '0-2 BOUNCE-BACK',
+            circuitTier,
+            isCoinFlip: false,
+            isTiltRisk: false,
+            pickLabel: `Set ${targetSet}: ${preFavName} Winner`,
+            marketGroup: targetSet === 3 ? 'Set 3 Winner' : 'Set 4 Winner',
+            modelProb: preFavWin,
+            fairOdds: om.fairOdds,
+            targetMinOdds: om.targetMinOdds,
+            liveBookOdds: om.liveBookOdds,
+            liveEv: om.liveEv,
+            isPlusEvNow: om.isPlusEvNow,
+            expectedSet2Total: Number(lateMkt.expectedTotalPoints.toFixed(1)),
+            expectedSet2Margin: Number(lateMkt.expectedMargin.toFixed(1)),
+            p1PointProb: Number(p1PointProb.toFixed(4)),
+            summary: `Pre-match favorite ${preFavName} down 0–2 in close sets (≤3 pts each) — inflated live Set ${targetSet} price • Take ≥${om.targetMinOdds.toFixed(2)}`,
+            directUrl: m.directUrl,
+          });
+        }
+      }
+      continue;
+    }
+
+    const window: TableTennisSet2FarmPick['window'] = !isLive
+      ? 'pre'
+      : completedSets === 0
+        ? 'set1-live'
+        : 'set2-live';
+
     // Detect Set 1 Momentum & LIYAMADO Bounce-Back patterns for 2nd Set Farmville
     let momentumTag: TableTennisSet2FarmPick['momentumTag'] = null;
-    const preFavIsP1 = oddsPrior >= 0.5;
-    const hasPreFavorite = Math.abs(oddsPrior - 0.5) >= 0.015;
     const isCoinFlip = window === 'pre' && !hasPreFavorite;
     let isTiltRisk = false;
     if (set1Obj) {
@@ -4722,8 +5059,11 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
     const bestSafe = safeCandidates[0] ?? null;
 
     if (bestSafe) {
-      const fairOdds = Number((1 / bestSafe.prob).toFixed(2));
-      const targetMinOdds = Number((fairOdds * 1.03).toFixed(2));
+      const liveBookOdds =
+        bestSafe.marketGroup === 'Set 2 Winner'
+          ? matchLiveBookOdds('fav-ml')
+          : matchLiveBookOdds('fav-hc', bestSafe.pickLabel.includes('+3.5') ? 3.5 : bestSafe.pickLabel.includes('+1.5') ? 1.5 : 2.5);
+      const om = makeOddsMeta(bestSafe.prob, 1.03, liveBookOdds);
       const winNote =
         window === 'set1-live'
           ? `Set 1 Live (${m.currentSetP1}–${m.currentSetP2}) → Advance Set 2 • `
@@ -4739,6 +5079,7 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         favoriteName: favName,
         state: m.state,
         window,
+        targetSet: 2,
         statusText: m.statusText,
         setsP1: m.setsP1,
         setsP2: m.setsP2,
@@ -4748,17 +5089,21 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         tier: 'safe',
         strategyTag: bestSafe.strategyTag,
         momentumTag,
+        circuitTier,
         isCoinFlip,
         isTiltRisk,
         pickLabel: bestSafe.pickLabel,
         marketGroup: bestSafe.marketGroup,
         modelProb: bestSafe.prob,
-        fairOdds,
-        targetMinOdds,
+        fairOdds: om.fairOdds,
+        targetMinOdds: om.targetMinOdds,
+        liveBookOdds: om.liveBookOdds,
+        liveEv: om.liveEv,
+        isPlusEvNow: om.isPlusEvNow,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
-        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
+        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${om.targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
         directUrl: m.directUrl,
       });
     }
@@ -4815,8 +5160,13 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
     const bestValue = valueCandidates[0] ?? null;
 
     if (bestValue) {
-      const fairOdds = Number((1 / bestValue.prob).toFixed(2));
-      const targetMinOdds = Number((fairOdds * 1.04).toFixed(2));
+      const liveBookOdds =
+        bestValue.marketGroup === 'Set 2 Winner'
+          ? matchLiveBookOdds('fav-ml')
+          : bestValue.marketGroup === 'Set 2 Total'
+            ? matchLiveBookOdds(bestValue.pickLabel.includes('Over') ? 'over' : 'under')
+            : matchLiveBookOdds('fav-hc', bestValue.pickLabel.includes('-2.5') ? -2.5 : -1.5);
+      const om = makeOddsMeta(bestValue.prob, 1.04, liveBookOdds);
       const winNote =
         window === 'set1-live'
           ? `Set 1 Live (${m.currentSetP1}–${m.currentSetP2}) → Advance Set 2 • `
@@ -4832,6 +5182,7 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         favoriteName: favName,
         state: m.state,
         window,
+        targetSet: 2,
         statusText: m.statusText,
         setsP1: m.setsP1,
         setsP2: m.setsP2,
@@ -4841,26 +5192,37 @@ export function buildTableTennisSet2FarmPicks(matches: TableTennisMatch[]): Tabl
         tier: 'value',
         strategyTag: bestValue.strategyTag,
         momentumTag,
+        circuitTier,
         isCoinFlip,
         isTiltRisk,
         pickLabel: bestValue.pickLabel,
         marketGroup: bestValue.marketGroup,
         modelProb: bestValue.prob,
-        fairOdds,
-        targetMinOdds,
+        fairOdds: om.fairOdds,
+        targetMinOdds: om.targetMinOdds,
+        liveBookOdds: om.liveBookOdds,
+        liveEv: om.liveEv,
+        isPlusEvNow: om.isPlusEvNow,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
-        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
+        summary: `${winNote}LIYAMADO ${favName} • Take at ≥${om.targetMinOdds.toFixed(2)} odds for +EV • Proj Set 2 total ${set2.expectedTotalPoints.toFixed(1)} pts`,
         directUrl: m.directUrl,
       });
     }
   }
 
   const windowRank = (w: TableTennisSet2FarmPick['window']): number =>
-    w === 'set1-live' ? 0 : w === 'set2-live' ? 1 : 2;
+    w === 'set1-live' ? 0 : w === 'set2-live' ? 1 : w === 'set3-live' ? 2 : w === 'set4-live' ? 3 : 4;
 
   out.sort((a, b) => {
+    // Prioritize +EV NOW and Early Dip Snipe spots at the top
+    const aDip = a.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
+    const bDip = b.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
+    if (aDip !== bDip) return aDip - bDip;
+    const aEv = a.isPlusEvNow ? 0 : 1;
+    const bEv = b.isPlusEvNow ? 0 : 1;
+    if (aEv !== bEv) return aEv - bEv;
     const wr = windowRank(a.window) - windowRank(b.window);
     if (wr !== 0) return wr;
     if (a.tier !== b.tier) return a.tier === 'safe' ? -1 : 1;
@@ -4932,7 +5294,7 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
           liveCount,
           matches: limited,
           suggestions: buildTableTennisSuggestions(limited),
-          set2FarmPicks: buildTableTennisSet2FarmPicks(limited),
+          set2FarmPicks: buildTableTennisSet2FarmPicks(limited, { includeLaterSets: true }),
         };
         tableTennisCache = { expiresAt: now + 15_000, data };
         return data;
@@ -4952,7 +5314,7 @@ export async function fetchTableTennisLiveData(forceRefresh = false): Promise<Ta
     liveCount: 0,
     matches: TABLE_TENNIS_PRESETS,
     suggestions: buildTableTennisSuggestions(TABLE_TENNIS_PRESETS),
-    set2FarmPicks: buildTableTennisSet2FarmPicks(TABLE_TENNIS_PRESETS),
+    set2FarmPicks: buildTableTennisSet2FarmPicks(TABLE_TENNIS_PRESETS, { includeLaterSets: true }),
   };
   tableTennisCache = { expiresAt: now + 30_000, data: fallback };
   return fallback;

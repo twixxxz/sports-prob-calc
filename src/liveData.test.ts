@@ -1171,6 +1171,115 @@ test('buildFootballSafeFarmPicks finds 70%-83% Safe Farm picks and Live 0-0 HT P
   assert.ok(preSafe.modelProb >= 0.68 && preSafe.modelProb <= 0.84);
 });
 
+test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-1 Tight Over, 0-2 Bounce-Back), Early Dip Snipe, +EV NOW, and Circuit Tier', () => {
+  const extended = buildTableTennisSet2FarmPicks(
+    [
+      {
+        id: 'tt-20-sweep',
+        league: 'WTT Star Contender',
+        state: 'live',
+        statusText: 'Set 3 • 0–0',
+        startTimePht: null,
+        player1: 'Ma, Long',
+        player2: 'Challenger, X.',
+        bestOf: 5,
+        setsP1: 2,
+        setsP2: 0,
+        currentSetP1: 0,
+        currentSetP2: 0,
+        setScores: [
+          { set: 1, p1: 11, p2: 6 },
+          { set: 2, p1: 11, p2: 7 },
+        ],
+        odds: {
+          p1Win: 1.55,
+          p2Win: 2.35,
+          handicapLine: 2.5,
+          p1HandicapOdds: 1.45,
+          p2HandicapOdds: 2.55,
+          totalLine: 18.5,
+          overOdds: 1.85,
+          underOdds: 1.85,
+        },
+        source: '1xbet',
+      },
+      {
+        id: 'tt-11-tight',
+        league: 'Czech Liga Pro',
+        state: 'live',
+        statusText: 'Set 3 • 1–1',
+        startTimePht: null,
+        player1: 'Novak, J.',
+        player2: 'Kral, P.',
+        bestOf: 5,
+        setsP1: 1,
+        setsP2: 1,
+        currentSetP1: 1,
+        currentSetP2: 1,
+        setScores: [
+          { set: 1, p1: 11, p2: 9 },
+          { set: 2, p1: 9, p2: 11 },
+        ],
+        odds: {
+          p1Win: 1.88,
+          p2Win: 1.88,
+          handicapLine: -1.5,
+          p1HandicapOdds: 1.88,
+          p2HandicapOdds: 1.88,
+          totalLine: 18.5,
+          overOdds: 1.92,
+          underOdds: 1.82,
+        },
+        source: '1xbet',
+      },
+      {
+        id: 'tt-early-dip',
+        league: 'TT Cup',
+        state: 'live',
+        statusText: 'Set 2 • 1–4',
+        startTimePht: null,
+        player1: 'Fav, K.',
+        player2: 'Dog, M.',
+        bestOf: 5,
+        setsP1: 1,
+        setsP2: 0,
+        currentSetP1: 1,
+        currentSetP2: 4,
+        setScores: [{ set: 1, p1: 11, p2: 5 }],
+        odds: {
+          p1Win: 1.32,
+          p2Win: 3.15,
+          handicapLine: 2.5,
+          p1HandicapOdds: 1.75,
+          p2HandicapOdds: 2.05,
+          totalLine: 18.5,
+          overOdds: 1.85,
+          underOdds: 1.85,
+        },
+        source: '1xbet',
+      },
+    ],
+    { includeLaterSets: true },
+  );
+
+  const sweep = extended.find((p) => p.matchId === 'tt-20-sweep');
+  const tight = extended.find((p) => p.matchId === 'tt-11-tight');
+  const dip = extended.find((p) => p.matchId === 'tt-early-dip' && p.momentumTag === 'EARLY DIP SNIPE');
+
+  assert.ok(sweep, 'Expected 2-0 Sweep Carryover Set 3 pick');
+  assert.equal(sweep.targetSet, 3);
+  assert.equal(sweep.circuitTier, 'HIGH');
+  assert.equal(sweep.momentumTag, '2-0 SWEEP CARRYOVER');
+
+  assert.ok(tight, 'Expected 1-1 Tight Split Set 3 Over pick');
+  assert.equal(tight.momentumTag, '1-1 TIGHT OVER');
+  assert.equal(tight.circuitTier, 'HIGH');
+
+  assert.ok(dip, 'Expected Early Dip Snipe pick for favorite down 1-4');
+  assert.equal(dip.circuitTier, 'MED');
+  assert.equal(dip.isPlusEvNow, true);
+});
+
 
 
 
