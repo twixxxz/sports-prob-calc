@@ -3302,11 +3302,15 @@ function getTopSafeNonVolatileFarmPicks(maxLegs: number): TableTennisSet2FarmPic
       (p) =>
         p.tier === 'safe' &&
         p.circuitTier !== 'VOLATILE' &&
-        p.modelProb >= 0.7 &&
+        p.modelProb >= 0.76 &&
         matchesTtLeagueFilter(p.league) &&
         (!ttFarmStrictFilter || (!p.isCoinFlip && !p.isTiltRisk)),
     )
     .sort((a, b) => {
+      // Strictly prioritize LIVE-VERIFIED (proven live table action) picks first
+      const aLv = a.liveVerified ? 0 : 1;
+      const bLv = b.liveVerified ? 0 : 1;
+      if (aLv !== bLv) return aLv - bLv;
       const cr = rankCircuit(a.circuitTier) - rankCircuit(b.circuitTier);
       if (cr !== 0) return cr;
       const aEv = a.isPlusEvNow ? 0 : 1;
@@ -3387,7 +3391,7 @@ function renderTopSafeFarmSpotlight(): void {
     const targetSetNum = p.targetSet ?? 2;
     item.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem; font-size:0.74rem;">
-        <span style="color:#6ee7b7; font-weight:700;">#${idx + 1} SAFE • ${p.circuitTier || 'HIGH'}</span>
+        <span style="color:#6ee7b7; font-weight:700;">#${idx + 1} SAFE • ${p.circuitTier || 'HIGH'}${p.liveVerified ? ' • LIVE VERIFIED' : ''}</span>
         <span style="opacity:0.85;">${p.league}</span>
       </div>
       <div style="font-size:0.82rem; font-weight:600;">${p.player1} vs ${p.player2}</div>
@@ -3744,6 +3748,9 @@ function renderTableTennisSet2Farm(): void {
     const circuitHtml = p.circuitTier
       ? `<span class="tt-momentum-pill" style="opacity:0.85;">${p.circuitTier}</span>`
       : '';
+    const liveVerHtml = p.liveVerified
+      ? `<span class="tt-momentum-pill" style="background:rgba(16,185,129,0.22); color:#6ee7b7; border-color:rgba(52,211,153,0.45);">LIVE VERIFIED</span>`
+      : '';
     const newHtml = isNew ? `<span class="tt-lag-pill">NEW</span>` : '';
     const lagAlert = ttMomentumAlerts.get(p.matchId);
     const lagHtml = lagAlert ? `<span class="tt-lag-pill">${lagAlert}</span>` : '';
@@ -3756,7 +3763,7 @@ function renderTableTennisSet2Farm(): void {
 
     card.innerHTML = `
       <div class="pick-card-top">
-        <span class="pick-league-pill">${p.league} • ${p.strategyTag}${circuitHtml}${momHtml}${newHtml}${lagHtml}</span>
+        <span class="pick-league-pill">${p.league} • ${p.strategyTag}${circuitHtml}${liveVerHtml}${momHtml}${newHtml}${lagHtml}</span>
         <span class="pick-verdict-pill ${tierClass}">${tierLabel}</span>
       </div>
       <div class="pick-matchup">

@@ -4205,6 +4205,7 @@ export interface TableTennisSet2FarmPick {
   liveBookOdds?: number | null;
   liveEv?: number | null;
   isPlusEvNow?: boolean;
+  liveVerified?: boolean;
   expectedSet2Total: number;
   expectedSet2Margin: number;
   p1PointProb: number;
@@ -4446,6 +4447,7 @@ function inferTableTennisPointProbFromMatchOdds(
   p1WinOdds: number | null,
   p2WinOdds: number | null,
   bestOf: 5 | 7,
+  liveState?: { setsP1: number; setsP2: number; currentSetP1: number; currentSetP2: number } | null,
 ): number {
   if (!p1WinOdds || !p2WinOdds || p1WinOdds <= 1.01 || p2WinOdds <= 1.01) return 0.5;
   const nv = noVigProbabilities([p1WinOdds, p2WinOdds]);
@@ -4463,7 +4465,11 @@ function inferTableTennisPointProbFromMatchOdds(
       setHandicapLine: -1.5,
       pointHandicapLine: -1.5,
       totalPointsLine: 74.5,
-      isLive: false,
+      isLive: Boolean(liveState),
+      currentP1Sets: liveState?.setsP1 ?? 0,
+      currentP2Sets: liveState?.setsP2 ?? 0,
+      currentSetP1Pts: liveState?.currentSetP1 ?? 0,
+      currentSetP2Pts: liveState?.currentSetP2 ?? 0,
     });
     if (res.p1MatchWin < clampedTarget) lo = mid;
     else hi = mid;
@@ -4481,14 +4487,26 @@ export function buildTableTennisSuggestions(matches: TableTennisMatch[]): TableT
     const totalPtsPlayed = completedP1 + completedP2 + (isLive ? m.currentSetP1 + m.currentSetP2 : 0);
     const p1PtsWon = completedP1 + (isLive ? m.currentSetP1 : 0);
 
-    // Base prior from pre-game/live no-vig match odds; shrink toward 0.5 when live odds already reflect score
-    const oddsPrior = inferTableTennisPointProbFromMatchOdds(m.odds.p1Win, m.odds.p2Win, m.bestOf);
-    const basePrior = isLive ? 0.5 * 0.55 + oddsPrior * 0.45 : oddsPrior;
-    const priorWeight = 24;
-    const p1PointProb =
+    // Condition market-implied skill on actual live score so a 1-0 lead doesn't inflate skill
+    const oddsPrior = inferTableTennisPointProbFromMatchOdds(
+      m.odds.p1Win,
+      m.odds.p2Win,
+      m.bestOf,
+      isLive
+        ? {
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+          }
+        : null,
+    );
+    const priorWeight = 28;
+    const rawPost =
       totalPtsPlayed > 0
-        ? Math.max(0.28, Math.min(0.72, (basePrior * priorWeight + p1PtsWon) / (priorWeight + totalPtsPlayed)))
-        : basePrior;
+        ? (oddsPrior * priorWeight + p1PtsWon) / (priorWeight + totalPtsPlayed)
+        : oddsPrior;
+    const p1PointProb = Math.max(0.32, Math.min(0.68, 0.5 + (rawPost - 0.5) * 0.85));
 
     const pointHandicapLine = m.odds.handicapLine ?? -2.5;
     const totalPointsLine = m.odds.totalLine ?? (m.bestOf === 7 ? 98.5 : 74.5);
@@ -4667,31 +4685,64 @@ export function buildTableTennisSet2FarmPicks(
     const totalPtsPlayed = completedP1 + completedP2 + (isLive ? m.currentSetP1 + m.currentSetP2 : 0);
     const p1PtsWon = completedP1 + (isLive ? m.currentSetP1 : 0);
 
-    const oddsPrior = inferTableTennisPointProbFromMatchOdds(m.odds.p1Win, m.odds.p2Win, m.bestOf);
-    const basePrior = isLive ? 0.5 * 0.55 + oddsPrior * 0.45 : oddsPrior;
-    const p1PointProb =
+    // Solve true per-point skill conditioned on live set & point score (eliminates live-score double-counting)
+    const oddsPrior = inferTableTennisPointProbFromMatchOdds(
+      m.odds.p1Win,
+      m.odds.p2Win,
+      m.bestOf,
+      isLive
+        ? {
+            setsP1: m.setsP1,
+            setsP2: m.setsP2,
+            currentSetP1: m.currentSetP1,
+            currentSetP2: m.currentSetP2,
+          }
+        : null,
+    );
+    const rawPost =
       totalPtsPlayed > 0
-        ? Math.max(0.28, Math.min(0.72, (basePrior * 24 + p1PtsWon) / (24 + totalPtsPlayed)))
-        : basePrior;
+        ? (oddsPrior * 28 + p1PtsWon) / (28 + totalPtsPlayed)
+        : oddsPrior;
+    // Conservative 0.85 serve-streak dispersion shrinkage prevents i.i.d. overconfidence on single sets
+    const p1PointProb = Math.max(0.32, Math.min(0.68, 0.5 + (rawPost - 0.5) * 0.85));
 
     const favIsP1 = p1PointProb >= 0.5;
     const favName = favIsP1 ? m.player1 : m.player2;
     const preFavIsP1 = oddsPrior >= 0.5;
     const hasPreFavorite = Math.abs(oddsPrior - 0.5) >= 0.015;
+    const favPtsWon = favIsP1 ? p1PtsWon : totalPtsPlayed - p1PtsWon;
+    const favLivePtRate = totalPtsPlayed > 0 ? favPtsWon / totalPtsPlayed : 0.5;
+    const favCurPts = favIsP1 ? m.currentSetP1 : m.currentSetP2;
+    const dogCurPts = favIsP1 ? m.currentSetP2 : m.currentSetP1;
+    const isCollapsingNow = isLive && dogCurPts - favCurPts >= 3;
+    const marketAgreesWithFav = Math.abs(oddsPrior - 0.5) < 0.01 || favIsP1 === preFavIsP1;
+    // Live-action verification: favorite must be winning live points, agreeing with sharp live market, and not collapsing
+    const liveVerified =
+      isLive &&
+      totalPtsPlayed >= 8 &&
+      favLivePtRate >= 0.53 &&
+      marketAgreesWithFav &&
+      !isCollapsingNow &&
+      Math.abs(p1PointProb - 0.5) >= 0.022;
+    const safeLiveEligible = !isLive
+      ? Math.abs(oddsPrior - 0.5) >= 0.025
+      : !isCollapsingNow &&
+        marketAgreesWithFav &&
+        (totalPtsPlayed < 6 ? Math.abs(oddsPrior - 0.5) >= 0.025 : favLivePtRate >= 0.51);
     const set1Obj = m.setScores.find((s) => s.set === 1);
     const set1Score = set1Obj ? `${set1Obj.p1}–${set1Obj.p2}` : null;
 
-    // Helper to match real 1xBet live odds onto a Farm pick when available
+    // Only match single-set lines (never compare full-match Bo5 ML odds against single-set probabilities)
     const matchLiveBookOdds = (
       kind: 'fav-ml' | 'fav-hc' | 'over' | 'under',
       favLine?: number,
     ): number | null => {
       if (kind === 'fav-ml') {
-        return favIsP1 ? m.odds.p1Win : m.odds.p2Win;
+        return null;
       }
-      if (kind === 'fav-hc' && m.odds.handicapLine !== null) {
+      if (kind === 'fav-hc' && m.odds.handicapLine !== null && Math.abs(m.odds.handicapLine) <= 5.5) {
         const expectedP1Line = favIsP1 ? (favLine ?? 0) : -(favLine ?? 0);
-        if (Math.abs(m.odds.handicapLine - expectedP1Line) <= 1.0) {
+        if (Math.abs(m.odds.handicapLine - expectedP1Line) <= 0.5 && m.odds.totalLine !== null && m.odds.totalLine <= 22.5) {
           return favIsP1 ? m.odds.p1HandicapOdds : m.odds.p2HandicapOdds;
         }
       }
@@ -4830,14 +4881,22 @@ export function buildTableTennisSet2FarmPicks(
         m.setScores.length >= 2 &&
         m.setScores.slice(0, 2).every((s) => Math.abs(s.p1 - s.p2) <= 3);
 
-      // 1) 2-0 Sweep Carryover or Set 3/4 Safe Safety HC
-      if (isTwoZeroSweep || (favSets > dogSets && ptDiffFav >= 4)) {
+      // 1) 2-0 Sweep Carryover or Set 3/4 Safe Safety HC (require non-volatile + live-action confirmation)
+      if ((isTwoZeroSweep || (favSets > dogSets && ptDiffFav >= 4)) && circuitTier !== 'VOLATILE' && safeLiveEligible) {
+        const p35 = getLateHcProb(3.5);
         const p25 = getLateHcProb(2.5);
         const p15 = getLateHcProb(1.5);
-        const prob = p25 !== null && p25 >= 0.7 && p25 <= 0.92 ? p25 : p15 !== null && p15 >= 0.68 ? p15 : favLateWin;
-        if (prob >= 0.68 && prob <= 0.92) {
+        const prob =
+          p35 !== null && p35 >= 0.78 && p35 <= 0.92
+            ? p35
+            : p25 !== null && p25 >= 0.76 && p25 <= 0.92
+              ? p25
+              : p15 !== null && p15 >= 0.76
+                ? p15
+                : favLateWin;
+        if (prob >= 0.76 && prob <= 0.92) {
           const isMl = prob === favLateWin;
-          const lineUsed = prob === p25 ? 2.5 : 1.5;
+          const lineUsed = prob === p35 ? 3.5 : prob === p25 ? 2.5 : 1.5;
           const liveBookOdds = isMl ? matchLiveBookOdds('fav-ml') : matchLiveBookOdds('fav-hc', lineUsed);
           const om = makeOddsMeta(prob, 1.03, liveBookOdds);
           out.push({
@@ -4870,6 +4929,7 @@ export function buildTableTennisSet2FarmPicks(
             liveBookOdds: om.liveBookOdds,
             liveEv: om.liveEv,
             isPlusEvNow: om.isPlusEvNow,
+            liveVerified,
             expectedSet2Total: Number(lateMkt.expectedTotalPoints.toFixed(1)),
             expectedSet2Margin: Number(lateMkt.expectedMargin.toFixed(1)),
             p1PointProb: Number(p1PointProb.toFixed(4)),
@@ -5026,8 +5086,7 @@ export function buildTableTennisSet2FarmPicks(
 
     const favSet2Win = favIsP1 ? set2.p1SetWin : set2.p2SetWin;
 
-    // 1) SAFE FARM candidate (70%+ hit rate, ~1.20–1.55 fair odds, prioritizing LIYAMADO +2.5 / +3.5 safety HC)
-    // Never emit a Safe 2nd-round pick for VOLATILE circuits — keep 2nd-round Safe Farm strictly HIGH/MED stability
+    // 1) SAFE FARM candidate (strictly non-volatile, live-action verified, high-cushion +3.5/+2.5 targeting 76%-90% calibrated hit rate)
     const safeCandidates: Array<{
       pickLabel: string;
       marketGroup: TableTennisSet2FarmPick['marketGroup'];
@@ -5035,10 +5094,10 @@ export function buildTableTennisSet2FarmPicks(
       prob: number;
     }> = [];
 
-    if (circuitTier !== 'VOLATILE') {
-      for (const safetyLine of [2.5, 3.5, 1.5]) {
+    if (circuitTier !== 'VOLATILE' && safeLiveEligible && !isTiltRisk && !isCoinFlip) {
+      for (const safetyLine of [3.5, 2.5, 1.5]) {
         const prob = getFavHcProb(safetyLine);
-        if (prob !== null && prob >= 0.7 && prob <= 0.92) {
+        if (prob !== null && prob >= 0.76 && prob <= 0.92) {
           safeCandidates.push({
             pickLabel: `Set 2: ${favName} +${safetyLine} Pts`,
             marketGroup: 'Set 2 Safety HC',
@@ -5047,7 +5106,7 @@ export function buildTableTennisSet2FarmPicks(
           });
         }
       }
-      if (favSet2Win >= 0.7 && favSet2Win <= 0.9) {
+      if (favSet2Win >= 0.74 && favSet2Win <= 0.9) {
         safeCandidates.push({
           pickLabel: `Set 2: ${favName} Winner`,
           marketGroup: 'Set 2 Winner',
@@ -5057,8 +5116,8 @@ export function buildTableTennisSet2FarmPicks(
       }
     }
 
-    // Prefer hit rate closest to 78% sweet spot (fair odds ~1.28)
-    safeCandidates.sort((a, b) => Math.abs(a.prob - 0.78) - Math.abs(b.prob - 0.78));
+    // Prefer calibrated hit rate closest to 83% sweet spot (true 80%+ safety for 2-leg & 3-4-leg accas)
+    safeCandidates.sort((a, b) => Math.abs(a.prob - 0.83) - Math.abs(b.prob - 0.83));
     const bestSafe = safeCandidates[0] ?? null;
 
     if (bestSafe) {
@@ -5103,6 +5162,7 @@ export function buildTableTennisSet2FarmPicks(
         liveBookOdds: om.liveBookOdds,
         liveEv: om.liveEv,
         isPlusEvNow: om.isPlusEvNow,
+        liveVerified,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
@@ -5206,6 +5266,7 @@ export function buildTableTennisSet2FarmPicks(
         liveBookOdds: om.liveBookOdds,
         liveEv: om.liveEv,
         isPlusEvNow: om.isPlusEvNow,
+        liveVerified,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
@@ -5225,7 +5286,10 @@ export function buildTableTennisSet2FarmPicks(
     // Always keep VOLATILE picks strictly at the bottom; HIGH -> MED -> VOLATILE first
     const cr = circuitRank(a.circuitTier) - circuitRank(b.circuitTier);
     if (cr !== 0) return cr;
-    // Within stable circuits, prioritize Safe Farm, +EV NOW, and Early Dip Snipe
+    // Prioritize LIVE-VERIFIED Safe Farm picks (backed by real table action) first
+    const aLv = a.liveVerified ? 0 : 1;
+    const bLv = b.liveVerified ? 0 : 1;
+    if (aLv !== bLv) return aLv - bLv;
     if (a.tier !== b.tier) return a.tier === 'safe' ? -1 : 1;
     const aEv = a.isPlusEvNow ? 0 : 1;
     const bEv = b.isPlusEvNow ? 0 : 1;

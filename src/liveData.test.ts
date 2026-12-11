@@ -1192,8 +1192,8 @@ test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-
           { set: 2, p1: 11, p2: 7 },
         ],
         odds: {
-          p1Win: 1.55,
-          p2Win: 2.35,
+          p1Win: 1.05,
+          p2Win: 8.5,
           handicapLine: 2.5,
           p1HandicapOdds: 1.45,
           p2HandicapOdds: 2.55,
@@ -1249,9 +1249,9 @@ test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-
         odds: {
           p1Win: 1.32,
           p2Win: 3.15,
-          handicapLine: 2.5,
-          p1HandicapOdds: 1.75,
-          p2HandicapOdds: 2.05,
+          handicapLine: 3.5,
+          p1HandicapOdds: 1.85,
+          p2HandicapOdds: 1.95,
           totalLine: 18.5,
           overOdds: 1.85,
           underOdds: 1.85,
@@ -1326,6 +1326,34 @@ test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-
   const lastVolatileIdx = mixed.findIndex((p) => p.circuitTier === 'VOLATILE');
   const firstHighIdx = mixed.findIndex((p) => p.circuitTier === 'HIGH');
   assert.ok(firstHighIdx >= 0 && (lastVolatileIdx === -1 || lastVolatileIdx > firstHighIdx), 'VOLATILE picks must sort strictly below HIGH/MED');
+
+  // Verify live-conditioned trap rejection: a 1-0 leader with weak 1.55 live match odds is NOT a skill favorite
+  const trapCheck = buildTableTennisSet2FarmPicks(
+    [
+      {
+        id: 'tt-trap-10',
+        league: 'Czech Liga Pro',
+        state: 'live',
+        statusText: 'Set 2 • 0–0',
+        startTimePht: null,
+        player1: 'Lucky, A.',
+        player2: 'Strong, B.',
+        bestOf: 5,
+        setsP1: 1,
+        setsP2: 0,
+        currentSetP1: 0,
+        currentSetP2: 0,
+        setScores: [{ set: 1, p1: 11, p2: 9 }],
+        odds: { p1Win: 1.55, p2Win: 2.35, handicapLine: -1.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+        source: '1xbet',
+      },
+    ],
+    { includeLaterSets: true },
+  );
+  assert.ok(
+    trapCheck.every((p) => !(p.matchId === 'tt-trap-10' && p.tier === 'safe' && p.favoriteName === 'Lucky, A.')),
+    '1-0 leader with weak 1.55 live odds must be rejected as a Safe Farm favorite (market says underdog)',
+  );
 });
 
 
