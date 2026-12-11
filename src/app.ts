@@ -3330,6 +3330,15 @@ function getTopSafeNonVolatileFarmPicks(maxLegs: number): TableTennisSet2FarmPic
 }
 
 function loadBestSafeFarmPicks(maxLegs: number): void {
+  if (ttLadderState.lossesToday >= ttLadderState.stopLossLimit) {
+    const guardEl = document.getElementById('tt-ladder-guard-msg');
+    if (guardEl) {
+      guardEl.textContent = `Stop-loss limit (${ttLadderState.stopLossLimit} losses) reached — take a break or reset the ladder to paper-trade.`;
+      guardEl.classList.remove('hidden');
+      guardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    return;
+  }
   const chosen = getTopSafeNonVolatileFarmPicks(maxLegs);
   if (chosen.length === 0) return;
 
@@ -3378,10 +3387,13 @@ function renderTopSafeFarmSpotlight(): void {
     (acc, p) => acc * (p.liveBookOdds && p.liveBookOdds >= p.targetMinOdds ? p.liveBookOdds : p.targetMinOdds),
     1,
   );
-  metaEl.textContent = `${topPicks.length} legs • Comb Hit ${fmtPct(combProb)} • Fair ${combFair.toFixed(2)} • Take ≥${combTarget.toFixed(2)}`;
+  const stopHit = ttLadderState.lossesToday >= ttLadderState.stopLossLimit;
+  metaEl.textContent = stopHit
+    ? `STOP-LOSS ACTIVE (${ttLadderState.lossesToday}/${ttLadderState.stopLossLimit} losses) — Take a break`
+    : `${topPicks.length} legs • Comb Hit ${fmtPct(combProb)} (Singles have lower variance) • Fair ${combFair.toFixed(2)} • Take ≥${combTarget.toFixed(2)}`;
   if (loadBtn) {
-    loadBtn.disabled = false;
-    loadBtn.textContent = `+ Load ${topPicks.length} Safe Picks to Slip`;
+    loadBtn.disabled = stopHit;
+    loadBtn.textContent = stopHit ? 'Stop-Loss Locked' : `+ Load ${topPicks.length} Picks to Slip`;
   }
 
   topPicks.forEach((p, idx) => {
@@ -3677,7 +3689,7 @@ function renderTableTennisSet2Farm(): void {
     }
   }
 
-  const filtered = allFarm
+  const rawFiltered = allFarm
     .filter((p) => {
       if (ttFarmFilter === 'safe') return p.tier === 'safe' && p.circuitTier !== 'VOLATILE';
       if (ttFarmFilter === 'value') return p.tier === 'value';
@@ -3690,8 +3702,21 @@ function renderTableTennisSet2Farm(): void {
     .sort((a, b) => {
       const rank = (c?: TableTennisSet2FarmPick['circuitTier']): number =>
         c === 'HIGH' ? 0 : c === 'MED' ? 1 : 2;
-      return rank(a.circuitTier) - rank(b.circuitTier);
+      const cr = rank(a.circuitTier) - rank(b.circuitTier);
+      if (cr !== 0) return cr;
+      const aLv = a.liveVerified ? 0 : 1;
+      const bLv = b.liveVerified ? 0 : 1;
+      if (aLv !== bLv) return aLv - bLv;
+      return b.modelProb - a.modelProb;
     });
+
+  // Deduplicate to 1 best pick per match on the main board to prevent conflicting bets on the same game
+  const seenMatches = new Set<string>();
+  const filtered = rawFiltered.filter((p) => {
+    if (seenMatches.has(p.matchId)) return false;
+    seenMatches.add(p.matchId);
+    return true;
+  });
 
   renderTopSafeFarmSpotlight();
 
@@ -3760,6 +3785,10 @@ function renderTableTennisSet2Farm(): void {
             p.liveEv !== null && p.liveEv !== undefined ? ` (${p.liveEv >= 0 ? '+' : ''}${(p.liveEv * 100).toFixed(1)}% EV)` : ''
           }</span>`
         : '';
+    const tablePtsMetric =
+      p.livePtsTotal && p.livePtsTotal > 0 && p.livePtsWon !== undefined
+        ? `<span>Table ${p.livePtsWon}/${p.livePtsTotal} pts (${Math.round((p.livePtsWon / p.livePtsTotal) * 100)}%)</span>`
+        : '';
 
     card.innerHTML = `
       <div class="pick-card-top">
@@ -3778,6 +3807,7 @@ function renderTableTennisSet2Farm(): void {
         <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
         <span>Fair ${p.fairOdds.toFixed(2)}</span>
         <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
+        ${tablePtsMetric}
         ${liveOddsMetric}
         <span>S${targetSetNum} Proj ${p.expectedSet2Total.toFixed(1)} pts</span>
       </div>

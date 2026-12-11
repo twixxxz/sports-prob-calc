@@ -4206,6 +4206,8 @@ export interface TableTennisSet2FarmPick {
   liveEv?: number | null;
   isPlusEvNow?: boolean;
   liveVerified?: boolean;
+  livePtsWon?: number;
+  livePtsTotal?: number;
   expectedSet2Total: number;
   expectedSet2Margin: number;
   p1PointProb: number;
@@ -4930,6 +4932,8 @@ export function buildTableTennisSet2FarmPicks(
             liveEv: om.liveEv,
             isPlusEvNow: om.isPlusEvNow,
             liveVerified,
+            livePtsWon: favPtsWon,
+            livePtsTotal: totalPtsPlayed,
             expectedSet2Total: Number(lateMkt.expectedTotalPoints.toFixed(1)),
             expectedSet2Margin: Number(lateMkt.expectedMargin.toFixed(1)),
             p1PointProb: Number(p1PointProb.toFixed(4)),
@@ -5163,6 +5167,8 @@ export function buildTableTennisSet2FarmPicks(
         liveEv: om.liveEv,
         isPlusEvNow: om.isPlusEvNow,
         liveVerified,
+        livePtsWon: favPtsWon,
+        livePtsTotal: totalPtsPlayed,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
@@ -5267,6 +5273,8 @@ export function buildTableTennisSet2FarmPicks(
         liveEv: om.liveEv,
         isPlusEvNow: om.isPlusEvNow,
         liveVerified,
+        livePtsWon: favPtsWon,
+        livePtsTotal: totalPtsPlayed,
         expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
         expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
         p1PointProb: Number(p1PointProb.toFixed(4)),
