@@ -1278,6 +1278,54 @@ test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-
   assert.ok(dip, 'Expected Early Dip Snipe pick for favorite down 1-4');
   assert.equal(dip.circuitTier, 'MED');
   assert.equal(dip.isPlusEvNow, true);
+
+  // Verify VOLATILE circuits never get Set 2 Safe picks and are always sorted strictly at the bottom
+  const mixed = buildTableTennisSet2FarmPicks(
+    [
+      {
+        id: 'tt-volatile-s1',
+        league: 'Setka Cup',
+        state: 'live',
+        statusText: 'Set 1 • 7–3',
+        startTimePht: null,
+        player1: 'Vol, A.',
+        player2: 'Vol, B.',
+        bestOf: 5,
+        setsP1: 0,
+        setsP2: 0,
+        currentSetP1: 7,
+        currentSetP2: 3,
+        setScores: [],
+        odds: { p1Win: 1.45, p2Win: 2.6, handicapLine: -2.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+        source: '1xbet',
+      },
+      {
+        id: 'tt-high-s1',
+        league: 'Czech Liga Pro',
+        state: 'live',
+        statusText: 'Set 1 • 6–4',
+        startTimePht: null,
+        player1: 'Stable, A.',
+        player2: 'Stable, B.',
+        bestOf: 5,
+        setsP1: 0,
+        setsP2: 0,
+        currentSetP1: 6,
+        currentSetP2: 4,
+        setScores: [],
+        odds: { p1Win: 1.5, p2Win: 2.45, handicapLine: -2.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 74.5, overOdds: 1.87, underOdds: 1.87 },
+        source: '1xbet',
+      },
+    ],
+    { includeLaterSets: true },
+  );
+  assert.ok(
+    mixed.every((p) => !(p.matchId === 'tt-volatile-s1' && p.tier === 'safe')),
+    'VOLATILE circuit must not generate a Set 2 Safe Farm pick',
+  );
+  const lastVolatileIdx = mixed.findIndex((p) => p.circuitTier === 'VOLATILE');
+  const firstHighIdx = mixed.findIndex((p) => p.circuitTier === 'HIGH');
+  assert.ok(firstHighIdx >= 0 && (lastVolatileIdx === -1 || lastVolatileIdx > firstHighIdx), 'VOLATILE picks must sort strictly below HIGH/MED');
 });
 
 

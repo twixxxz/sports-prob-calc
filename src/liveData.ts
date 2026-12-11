@@ -5027,6 +5027,7 @@ export function buildTableTennisSet2FarmPicks(
     const favSet2Win = favIsP1 ? set2.p1SetWin : set2.p2SetWin;
 
     // 1) SAFE FARM candidate (70%+ hit rate, ~1.20–1.55 fair odds, prioritizing LIYAMADO +2.5 / +3.5 safety HC)
+    // Never emit a Safe 2nd-round pick for VOLATILE circuits — keep 2nd-round Safe Farm strictly HIGH/MED stability
     const safeCandidates: Array<{
       pickLabel: string;
       marketGroup: TableTennisSet2FarmPick['marketGroup'];
@@ -5034,24 +5035,26 @@ export function buildTableTennisSet2FarmPicks(
       prob: number;
     }> = [];
 
-    for (const safetyLine of [2.5, 3.5, 1.5]) {
-      const prob = getFavHcProb(safetyLine);
-      if (prob !== null && prob >= 0.7 && prob <= 0.92) {
+    if (circuitTier !== 'VOLATILE') {
+      for (const safetyLine of [2.5, 3.5, 1.5]) {
+        const prob = getFavHcProb(safetyLine);
+        if (prob !== null && prob >= 0.7 && prob <= 0.92) {
+          safeCandidates.push({
+            pickLabel: `Set 2: ${favName} +${safetyLine} Pts`,
+            marketGroup: 'Set 2 Safety HC',
+            strategyTag: `LIYAMADO +${safetyLine} SAFETY`,
+            prob,
+          });
+        }
+      }
+      if (favSet2Win >= 0.7 && favSet2Win <= 0.9) {
         safeCandidates.push({
-          pickLabel: `Set 2: ${favName} +${safetyLine} Pts`,
-          marketGroup: 'Set 2 Safety HC',
-          strategyTag: `LIYAMADO +${safetyLine} SAFETY`,
-          prob,
+          pickLabel: `Set 2: ${favName} Winner`,
+          marketGroup: 'Set 2 Winner',
+          strategyTag: 'LIYAMADO SET 2 ML',
+          prob: favSet2Win,
         });
       }
-    }
-    if (favSet2Win >= 0.7 && favSet2Win <= 0.9) {
-      safeCandidates.push({
-        pickLabel: `Set 2: ${favName} Winner`,
-        marketGroup: 'Set 2 Winner',
-        strategyTag: 'LIYAMADO SET 2 ML',
-        prob: favSet2Win,
-      });
     }
 
     // Prefer hit rate closest to 78% sweet spot (fair odds ~1.28)
@@ -5212,20 +5215,26 @@ export function buildTableTennisSet2FarmPicks(
     }
   }
 
+  const circuitRank = (c?: TableTennisSet2FarmPick['circuitTier']): number =>
+    c === 'HIGH' ? 0 : c === 'MED' ? 1 : 2;
+
   const windowRank = (w: TableTennisSet2FarmPick['window']): number =>
     w === 'set1-live' ? 0 : w === 'set2-live' ? 1 : w === 'set3-live' ? 2 : w === 'set4-live' ? 3 : 4;
 
   out.sort((a, b) => {
-    // Prioritize +EV NOW and Early Dip Snipe spots at the top
-    const aDip = a.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
-    const bDip = b.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
-    if (aDip !== bDip) return aDip - bDip;
+    // Always keep VOLATILE picks strictly at the bottom; HIGH -> MED -> VOLATILE first
+    const cr = circuitRank(a.circuitTier) - circuitRank(b.circuitTier);
+    if (cr !== 0) return cr;
+    // Within stable circuits, prioritize Safe Farm, +EV NOW, and Early Dip Snipe
+    if (a.tier !== b.tier) return a.tier === 'safe' ? -1 : 1;
     const aEv = a.isPlusEvNow ? 0 : 1;
     const bEv = b.isPlusEvNow ? 0 : 1;
     if (aEv !== bEv) return aEv - bEv;
+    const aDip = a.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
+    const bDip = b.momentumTag === 'EARLY DIP SNIPE' ? 0 : 1;
+    if (aDip !== bDip) return aDip - bDip;
     const wr = windowRank(a.window) - windowRank(b.window);
     if (wr !== 0) return wr;
-    if (a.tier !== b.tier) return a.tier === 'safe' ? -1 : 1;
     return b.modelProb - a.modelProb;
   });
 

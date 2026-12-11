@@ -3298,6 +3298,7 @@ function loadBestSafeFarmDouble(): void {
   const pool = (ttLiveData?.set2FarmPicks ?? []).filter(
     (p) =>
       p.tier === 'safe' &&
+      p.circuitTier !== 'VOLATILE' &&
       p.modelProb >= 0.7 &&
       matchesTtLeagueFilter(p.league) &&
       (!ttFarmStrictFilter || (!p.isCoinFlip && !p.isTiltRisk)),
@@ -3575,15 +3576,21 @@ function renderTableTennisSet2Farm(): void {
     }
   }
 
-  const filtered = allFarm.filter((p) => {
-    if (ttFarmFilter === 'safe') return p.tier === 'safe';
-    if (ttFarmFilter === 'value') return p.tier === 'value';
-    if (ttFarmFilter === 'set1-live') return p.window === 'set1-live';
-    if (ttFarmFilter === 'late-sets') return p.window === 'set3-live' || p.window === 'set4-live';
-    if (ttFarmFilter === 'dip-snipe') return p.momentumTag === 'EARLY DIP SNIPE';
-    if (ttFarmFilter === 'ev-now') return Boolean(p.isPlusEvNow);
-    return true;
-  });
+  const filtered = allFarm
+    .filter((p) => {
+      if (ttFarmFilter === 'safe') return p.tier === 'safe' && p.circuitTier !== 'VOLATILE';
+      if (ttFarmFilter === 'value') return p.tier === 'value';
+      if (ttFarmFilter === 'set1-live') return p.window === 'set1-live' && p.circuitTier !== 'VOLATILE';
+      if (ttFarmFilter === 'late-sets') return p.window === 'set3-live' || p.window === 'set4-live';
+      if (ttFarmFilter === 'dip-snipe') return p.momentumTag === 'EARLY DIP SNIPE';
+      if (ttFarmFilter === 'ev-now') return Boolean(p.isPlusEvNow);
+      return true;
+    })
+    .sort((a, b) => {
+      const rank = (c?: TableTennisSet2FarmPick['circuitTier']): number =>
+        c === 'HIGH' ? 0 : c === 'MED' ? 1 : 2;
+      return rank(a.circuitTier) - rank(b.circuitTier);
+    });
 
   listEl.innerHTML = '';
   if (filtered.length === 0) {
