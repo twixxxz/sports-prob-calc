@@ -2143,9 +2143,177 @@ export function buildBasketballSafeAltPicks(data: LeagueLiveResponse): Basketbal
   return out;
 }
 
+export interface FootballSafeFarmPick {
+  id: string;
+  league: string;
+  leagueName: string;
+  matchId: string;
+  homeTeamId: string;
+  homeTeamName: string;
+  awayTeamId: string;
+  awayTeamName: string;
+  homeScore: string;
+  awayScore: string;
+  state: 'pre' | 'in';
+  statusText: string;
+  liveMinute: number | null;
+  category: 'dc' | 'total' | 'pressure';
+  strategyTag: 'DOUBLE CHANCE' | 'DRAW NO BET' | 'SAFE OVER 1.5' | 'SAFE UNDER 3.5' | 'TEAM TOTAL O0.5' | '0–0 LIVE PRESSURE' | 'LATE GOAL PRESSURE';
+  pickLabel: string;
+  modelProb: number;
+  fairOdds: number;
+  targetMinOdds: number;
+  expectedTotalXg: number;
+  summary: string;
+}
+
+export function buildFootballSafeFarmPicks(data: LeagueLiveResponse): FootballSafeFarmPick[] {
+  const teamMap = new Map(data.teams.map((t) => [t.id, t]));
+  const leagueAvg = data.leagueAvgScored ?? 1.35;
+  const out: FootballSafeFarmPick[] = [];
+
+  for (const m of data.matches) {
+    if (m.state === 'post') continue;
+    const home = teamMap.get(m.homeTeamId);
+    const away = teamMap.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const est = estimateFootballLambdas({
+      homeScored: home.avgScored,
+      homeConceded: home.avgAllowed,
+      awayScored: away.avgScored,
+      awayConceded: away.avgAllowed,
+      leagueAvgGoals: leagueAvg,
+    });
+    const totalXg = est.lambdaHome + est.lambdaAway;
+    const isLive = m.state === 'in' && m.liveMinute !== null;
+    const curHome = isLive ? Number(m.homeScore) || 0 : 0;
+    const curAway = isLive ? Number(m.awayScore) || 0 : 0;
+    const minute = isLive ? (m.liveMinute ?? 0) : 0;
+
+    const ft = computeFootballPoisson(est.lambdaHome, est.lambdaAway);
+    const liveFt = isLive
+      ? computeLiveFootballPoisson(est.lambdaHome, est.lambdaAway, curHome, curAway, minute)
+      : null;
+
+    const remFrac = isLive ? Math.max(0.05, (90 - Math.min(89, minute)) / 90) : 1;
+    const remHomeLam = est.lambdaHome * remFrac;
+    const remAwayLam = est.lambdaAway * remFrac;
+
+    const pHome = liveFt ? liveFt.homeWin : ft.homeWin;
+    const pDraw = liveFt ? liveFt.draw : ft.draw;
+    const pAway = liveFt ? liveFt.awayWin : ft.awayWin;
+    const p1X = pHome + pDraw;
+    const pX2 = pAway + pDraw;
+    const pO15 = liveFt ? liveFt.over15 : 1 - (Math.exp(-totalXg) * (1 + totalXg));
+    const pU35 = liveFt
+      ? 1 - liveFt.over35
+      : Math.exp(-totalXg) * (1 + totalXg + (totalXg * totalXg) / 2 + (totalXg * totalXg * totalXg) / 6);
+    const pHomeScores = curHome >= 1 ? 1 : 1 - Math.exp(-remHomeLam);
+    const pAwayScores = curAway >= 1 ? 1 : 1 - Math.exp(-remAwayLam);
+    const dnbHome = pHome + pAway > 0.01 ? pHome / (pHome + pAway) : 0.5;
+    const dnbAway = 1 - dnbHome;
+
+    const cands: Array<{
+      category: FootballSafeFarmPick['category'];
+      strategyTag: FootballSafeFarmPick['strategyTag'];
+      pickLabel: string;
+      prob: number;
+    }> = [];
+
+    // Live 0-0 HT / Late-Goal Pressure Detector
+    if (isLive && minute >= 28 && minute <= 74 && curHome + curAway === 0 && totalXg >= 2.55) {
+      const pOver05 = 1 - Math.exp(-(remHomeLam + remAwayLam));
+      if (pOver05 >= 0.65 && pOver05 <= 0.88) {
+        cands.push({
+          category: 'pressure',
+          strategyTag: minute <= 50 ? '0–0 LIVE PRESSURE' : 'LATE GOAL PRESSURE',
+          pickLabel: `Live Over 0.5 Goals (${minute}')`,
+          prob: pOver05,
+        });
+      }
+    }
+
+    if (pHome >= 0.68 && pHome <= 0.84) {
+      cands.push({ category: 'dc', strategyTag: 'DOUBLE CHANCE', pickLabel: `${home.shortName} Win (1)`, prob: pHome });
+    }
+    if (pAway >= 0.68 && pAway <= 0.84) {
+      cands.push({ category: 'dc', strategyTag: 'DOUBLE CHANCE', pickLabel: `${away.shortName} Win (2)`, prob: pAway });
+    }
+    if (p1X >= 0.7 && p1X <= 0.84) {
+      cands.push({ category: 'dc', strategyTag: 'DOUBLE CHANCE', pickLabel: `${home.shortName} or Draw (1X)`, prob: p1X });
+    }
+    if (pX2 >= 0.7 && pX2 <= 0.84) {
+      cands.push({ category: 'dc', strategyTag: 'DOUBLE CHANCE', pickLabel: `${away.shortName} or Draw (X2)`, prob: pX2 });
+    }
+    if (dnbHome >= 0.68 && dnbHome <= 0.8) {
+      cands.push({ category: 'dc', strategyTag: 'DRAW NO BET', pickLabel: `${home.shortName} DNB (1)`, prob: dnbHome });
+    }
+    if (dnbAway >= 0.68 && dnbAway <= 0.8) {
+      cands.push({ category: 'dc', strategyTag: 'DRAW NO BET', pickLabel: `${away.shortName} DNB (2)`, prob: dnbAway });
+    }
+    if (pO15 >= 0.7 && pO15 <= 0.83 && !(isLive && curHome + curAway >= 2)) {
+      cands.push({ category: 'total', strategyTag: 'SAFE OVER 1.5', pickLabel: 'Over 1.5 Goals', prob: pO15 });
+    }
+    if (pU35 >= 0.7 && pU35 <= 0.83) {
+      cands.push({ category: 'total', strategyTag: 'SAFE UNDER 3.5', pickLabel: 'Under 3.5 Goals', prob: pU35 });
+    }
+    if (!isLive && pHomeScores >= 0.72 && pHomeScores <= 0.84) {
+      cands.push({ category: 'total', strategyTag: 'TEAM TOTAL O0.5', pickLabel: `${home.shortName} Over 0.5 Goals`, prob: pHomeScores });
+    }
+    if (!isLive && pAwayScores >= 0.72 && pAwayScores <= 0.84) {
+      cands.push({ category: 'total', strategyTag: 'TEAM TOTAL O0.5', pickLabel: `${away.shortName} Over 0.5 Goals`, prob: pAwayScores });
+    }
+
+    if (cands.length === 0) continue;
+    cands.sort((a, b) => {
+      const aPres = a.category === 'pressure' ? 0 : 1;
+      const bPres = b.category === 'pressure' ? 0 : 1;
+      if (aPres !== bPres) return aPres - bPres;
+      return Math.abs(a.prob - 0.76) - Math.abs(b.prob - 0.76);
+    });
+    const best = cands[0];
+    const fairOdds = Number((1 / best.prob).toFixed(2));
+    const targetMinOdds = Number((fairOdds * 1.03).toFixed(2));
+    const liveNote = isLive ? `Live ${m.statusText} (${curHome}–${curAway}) • ` : '';
+
+    out.push({
+      id: `fb-safe-${data.league}-${m.id}`,
+      league: data.league,
+      leagueName: data.leagueName,
+      matchId: m.id,
+      homeTeamId: m.homeTeamId,
+      homeTeamName: m.homeTeamName,
+      awayTeamId: m.awayTeamId,
+      awayTeamName: m.awayTeamName,
+      homeScore: m.homeScore,
+      awayScore: m.awayScore,
+      state: isLive ? 'in' : 'pre',
+      statusText: m.statusText,
+      liveMinute: m.liveMinute,
+      category: best.category,
+      strategyTag: best.strategyTag,
+      pickLabel: best.pickLabel,
+      modelProb: best.prob,
+      fairOdds,
+      targetMinOdds,
+      expectedTotalXg: Number(totalXg.toFixed(2)),
+      summary: `${liveNote}xG ${est.lambdaHome.toFixed(2)}–${est.lambdaAway.toFixed(2)} (Total ${totalXg.toFixed(2)}) • Take at ≥${targetMinOdds.toFixed(2)} for +EV`,
+    });
+  }
+
+  return out;
+}
+
 const sportSuggestionsCache = new Map<
   SportKey,
-  { expiresAt: number; updatedAt: string; picks: SportBetSuggestion[]; safeAltPicks?: BasketballSafeAltPick[] }
+  {
+    expiresAt: number;
+    updatedAt: string;
+    picks: SportBetSuggestion[];
+    safeAltPicks?: BasketballSafeAltPick[];
+    footballSafePicks?: FootballSafeFarmPick[];
+  }
 >();
 
 export async function fetchSportBetSuggestions(
@@ -2158,6 +2326,7 @@ export async function fetchSportBetSuggestions(
   liveCount: number;
   picks: SportBetSuggestion[];
   safeAltPicks?: BasketballSafeAltPick[];
+  footballSafePicks?: FootballSafeFarmPick[];
 }> {
   const now = Date.now();
   const cached = sportSuggestionsCache.get(sport);
@@ -2171,6 +2340,7 @@ export async function fetchSportBetSuggestions(
       liveCount: cached.picks.filter((p) => p.state === 'in').length,
       picks: cached.picks,
       ...(cached.safeAltPicks ? { safeAltPicks: cached.safeAltPicks } : {}),
+      ...(cached.footballSafePicks ? { footballSafePicks: cached.footballSafePicks } : {}),
     };
   }
 
@@ -2179,15 +2349,18 @@ export async function fetchSportBetSuggestions(
     return {
       picks: sport === 'football' ? buildFootballMatchSuggestions(data) : buildBasketballMatchSuggestions(data),
       safeAlt: sport === 'basketball' ? buildBasketballSafeAltPicks(data) : [],
+      fbSafe: sport === 'football' ? buildFootballSafeFarmPicks(data) : [],
     };
   });
 
   const picks: SportBetSuggestion[] = [];
   const safeAltAll: BasketballSafeAltPick[] = [];
+  const fbSafeAll: FootballSafeFarmPick[] = [];
   for (const r of settled) {
     if (r.status === 'fulfilled') {
       picks.push(...r.value.picks);
       safeAltAll.push(...r.value.safeAlt);
+      fbSafeAll.push(...r.value.fbSafe);
     }
   }
 
@@ -2212,14 +2385,24 @@ export async function fetchSportBetSuggestions(
     return Math.abs(a.modelProb - 0.73) - Math.abs(b.modelProb - 0.73);
   });
 
+  fbSafeAll.sort((a, b) => {
+    const aPres = a.category === 'pressure' ? 0 : 1;
+    const bPres = b.category === 'pressure' ? 0 : 1;
+    if (aPres !== bPres) return aPres - bPres;
+    if (a.state !== b.state) return a.state === 'in' ? -1 : 1;
+    return Math.abs(a.modelProb - 0.76) - Math.abs(b.modelProb - 0.76);
+  });
+
   const top = picks.slice(0, 24);
   const topSafeAlt = sport === 'basketball' ? safeAltAll.slice(0, 24) : undefined;
+  const topFbSafe = sport === 'football' ? fbSafeAll.slice(0, 24) : undefined;
   const updatedAt = new Date().toISOString();
   sportSuggestionsCache.set(sport, {
     expiresAt: now + 60_000,
     updatedAt,
     picks: top,
     ...(topSafeAlt ? { safeAltPicks: topSafeAlt } : {}),
+    ...(topFbSafe ? { footballSafePicks: topFbSafe } : {}),
   });
 
   return {
@@ -2229,6 +2412,7 @@ export async function fetchSportBetSuggestions(
     liveCount: top.filter((p) => p.state === 'in').length,
     picks: top,
     ...(topSafeAlt ? { safeAltPicks: topSafeAlt } : {}),
+    ...(topFbSafe ? { footballSafePicks: topFbSafe } : {}),
   };
 }
 

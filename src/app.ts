@@ -25,6 +25,7 @@ import {
 import type {
   BasketballSafeAltPick,
   EnrichedLiveGame,
+  FootballSafeFarmPick,
   GlobalFootballTeamResult,
   LeagueLiveResponse,
   LiveGamesAggregatedResponse,
@@ -2118,6 +2119,111 @@ function renderFootballMarketBoard(lambdaHome: number, lambdaAway: number): void
     const awayShort = selectedFootballMatch?.awayTeamName || 'Team 2';
     renderTeamTotalGroup(`Total 1 — ${homeShort} Goals (1.5 – 3.5)`, 'Total 1', curHomeGoals, remHomeLam);
     renderTeamTotalGroup(`Total 2 — ${awayShort} Goals (1.5 – 3.5)`, 'Total 2', curAwayGoals, remAwayLam);
+
+    // Exact Poisson Score Matrix (0..8 x 0..8) for Asian Handicap & Correlated Combos
+    const pois = (lam: number, maxG = 8): number[] => {
+      const arr: number[] = [];
+      let term = Math.exp(-lam);
+      for (let k = 0; k <= maxG; k += 1) {
+        if (k > 0) term = (term * lam) / k;
+        arr.push(term);
+      }
+      return arr;
+    };
+    const phArr = pois(remHomeLam, 8);
+    const paArr = pois(remAwayLam, 8);
+    const scoreCells: Array<{ h: number; a: number; p: number }> = [];
+    let mass = 0;
+    for (let dh = 0; dh <= 8; dh += 1) {
+      for (let da = 0; da <= 8; da += 1) {
+        const p = phArr[dh] * paArr[da];
+        mass += p;
+        scoreCells.push({ h: curHomeGoals + dh, a: curAwayGoals + da, p });
+      }
+    }
+    const normM = mass > 0 ? mass : 1;
+    for (const c of scoreCells) c.p /= normM;
+
+    const evalAhSingle = (line: number): { homeEff: number; awayEff: number } => {
+      let hWin = 0;
+      let aWin = 0;
+      for (const c of scoreCells) {
+        const diff = c.h - c.a + line;
+        if (diff > 0.001) hWin += c.p;
+        else if (diff < -0.001) aWin += c.p;
+      }
+      const denom = hWin + aWin;
+      return denom > 0.001 ? { homeEff: hWin / denom, awayEff: aWin / denom } : { homeEff: 0.5, awayEff: 0.5 };
+    };
+
+    const evalAh = (line: number): { homeEff: number; awayEff: number } => {
+      const frac = Math.abs(line * 4) % 2;
+      if (frac === 1) {
+        const lo = evalAhSingle(line - 0.25);
+        const hi = evalAhSingle(line + 0.25);
+        return { homeEff: (lo.homeEff + hi.homeEff) / 2, awayEff: (lo.awayEff + hi.awayEff) / 2 };
+      }
+      return evalAhSingle(line);
+    };
+
+    const ahGroup = document.createElement('div');
+    const ahHead = document.createElement('div');
+    ahHead.className = 'mkt-group-title';
+    ahHead.textContent = 'Asian Handicap Ladder (Exact Poisson — Ex-Push Fair Odds)';
+    ahGroup.appendChild(ahHead);
+    const ahGrid = document.createElement('div');
+    ahGrid.className = 'mkt-btn-grid two-col';
+    for (const line of [-1.5, -1.0, -0.75, -0.5, -0.25, 0.25, 0.5, 1.0, 1.5]) {
+      const { homeEff, awayEff } = evalAh(line);
+      const hLbl = line > 0 ? `+${line}` : `${line}`;
+      const aVal = -line;
+      const aLbl = aVal > 0 ? `+${aVal}` : `${aVal}`;
+      for (const side of [
+        { lbl: `${homeShort} AH ${hLbl}`, prob: homeEff },
+        { lbl: `${awayShort} AH ${aLbl}`, prob: awayEff },
+      ]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mkt-btn';
+        const fair = side.prob > 0.005 ? (1 / side.prob).toFixed(2) : '—';
+        btn.innerHTML = `<span>${side.lbl}</span><span class="mkt-btn-odds"><strong>${fair}</strong><small>${fmtPct(side.prob)}</small></span>`;
+        ahGrid.appendChild(btn);
+      }
+    }
+    ahGroup.appendChild(ahGrid);
+    boardEl.appendChild(ahGroup);
+
+    // Correlated Result + Total / BTTS Combos (Exact Bivariate Poisson)
+    const sumCells = (pred: (h: number, a: number) => boolean): number =>
+      scoreCells.reduce((acc, c) => (pred(c.h, c.a) ? acc + c.p : acc), 0);
+
+    const comboItems = [
+      { lbl: `1X & Under 3.5`, prob: sumCells((h, a) => h >= a && h + a <= 3) },
+      { lbl: `X2 & Under 3.5`, prob: sumCells((h, a) => a >= h && h + a <= 3) },
+      { lbl: `1X & Over 1.5`, prob: sumCells((h, a) => h >= a && h + a >= 2) },
+      { lbl: `X2 & Over 1.5`, prob: sumCells((h, a) => a >= h && h + a >= 2) },
+      { lbl: `${homeShort} & Over 1.5`, prob: sumCells((h, a) => h > a && h + a >= 2) },
+      { lbl: `${awayShort} & Over 1.5`, prob: sumCells((h, a) => a > h && h + a >= 2) },
+      { lbl: `BTTS & Over 2.5`, prob: sumCells((h, a) => h >= 1 && a >= 1 && h + a >= 3) },
+      { lbl: `1X & BTTS Yes`, prob: sumCells((h, a) => h >= a && h >= 1 && a >= 1) },
+    ];
+    const comboGroup = document.createElement('div');
+    const comboHead = document.createElement('div');
+    comboHead.className = 'mkt-group-title';
+    comboHead.textContent = 'Correlated Result + Total & BTTS Combos (Exact Poisson)';
+    comboGroup.appendChild(comboHead);
+    const comboGrid = document.createElement('div');
+    comboGrid.className = 'mkt-btn-grid two-col';
+    for (const item of comboItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mkt-btn';
+      const fair = item.prob > 0.005 ? (1 / item.prob).toFixed(2) : '—';
+      btn.innerHTML = `<span>${item.lbl}</span><span class="mkt-btn-odds"><strong>${fair}</strong><small>${fmtPct(item.prob)}</small></span>`;
+      comboGrid.appendChild(btn);
+    }
+    comboGroup.appendChild(comboGrid);
+    boardEl.appendChild(comboGroup);
   } else if (footballMarketTab === '1h') {
     const h1 = halves.firstHalf;
     addGroup(`1st Half 1X2 (xG: ${h1.lambdaHome.toFixed(2)} – ${h1.lambdaAway.toFixed(2)})`, 3, [
@@ -4439,6 +4545,7 @@ function renderSportPicks(sport: SportKey): void {
   const listEl = getEl(`${prefix}-picks-list`);
   const state = sportPicksState[sport];
   const filtered = state.picks.filter((p) => {
+    if (sport === 'football' && !matchesFbLeagueFilter(p.league, p.leagueName)) return false;
     if (state.filter === 'live') return p.state === 'in';
     if (state.filter === 'upcoming') return p.state === 'pre';
     if (state.filter === 'ev') return p.ev !== null && p.ev > 0;
@@ -4515,6 +4622,105 @@ function renderSportPicks(sport: SportKey): void {
 
 let bbSafeAltPicks: BasketballSafeAltPick[] = [];
 let bbSafeAltFilter: 'all' | 'spread' | 'total' | 'live' = 'all';
+let fbSafeFarmPicks: FootballSafeFarmPick[] = [];
+let fbSafeFarmFilter: 'all' | 'dc' | 'total' | 'pressure' = 'all';
+let fbLeagueFilter = 'all';
+
+function matchesFbLeagueFilter(leagueKey: string, leagueName: string): boolean {
+  if (fbLeagueFilter === 'all') return true;
+  if (fbLeagueFilter === 'uefa') return leagueKey.includes('uefa') || /champions|europa/i.test(leagueName);
+  return leagueKey === fbLeagueFilter;
+}
+
+function renderFootballSafeFarmPicks(): void {
+  const listEl = document.getElementById('fb-safe-list');
+  const statusEl = document.getElementById('fb-safe-status');
+  if (!listEl || !statusEl) return;
+
+  const scoped = fbSafeFarmPicks.filter((p) => matchesFbLeagueFilter(p.league, p.leagueName));
+  const filtered = scoped.filter((p) => {
+    if (fbSafeFarmFilter === 'dc') return p.category === 'dc';
+    if (fbSafeFarmFilter === 'total') return p.category === 'total';
+    if (fbSafeFarmFilter === 'pressure') return p.category === 'pressure';
+    return true;
+  });
+
+  const presCount = scoped.filter((p) => p.category === 'pressure').length;
+  statusEl.textContent =
+    scoped.length > 0
+      ? `${scoped.length} safe spots • ${presCount} Live Pressure`
+      : 'No Safe Football spots right now';
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<span class="match-empty">No matching Safe Football Farm spots right now — switch filter or refresh.</span>';
+    return;
+  }
+
+  for (const p of filtered.slice(0, 12)) {
+    const card = document.createElement('div');
+    card.className = p.state === 'in' ? 'pick-card is-live' : 'pick-card';
+    const scoreBadge =
+      p.state === 'in' ? `<span class="pick-score-badge">${p.homeScore}–${p.awayScore}</span>` : '';
+    const isPres = p.category === 'pressure';
+    const timeText = p.state === 'in' ? `LIVE • ${p.statusText}` : p.statusText;
+
+    card.innerHTML = `
+      <div class="pick-card-top">
+        <span class="pick-league-pill">${p.leagueName} • ${p.strategyTag}</span>
+        <span class="pick-verdict-pill ${isPres ? 'live-val' : 'val-bet'}">${isPres ? 'LIVE PRESSURE' : 'SAFE FARM'}</span>
+      </div>
+      <div class="pick-matchup">
+        <span>${p.homeTeamName} vs ${p.awayTeamName}</span>
+        ${scoreBadge}
+      </div>
+      <div class="pick-rec-box">
+        <span class="pick-rec-label">${p.pickLabel}</span>
+        <span class="pick-rec-market">xG ${p.expectedTotalXg.toFixed(2)}</span>
+      </div>
+      <div class="pick-metrics">
+        <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
+      </div>
+      <p class="pick-summary">${p.summary}</p>
+      <div class="pick-card-foot">
+        <span class="pick-time ${p.state === 'in' ? 'live' : ''}">${timeText}</span>
+        <button type="button" class="btn secondary small fb-safe-load-btn">Load Match</button>
+      </div>
+    `;
+
+    card.querySelector<HTMLButtonElement>('.fb-safe-load-btn')?.addEventListener('click', () => {
+      void loadPickIntoCalculator({
+        id: p.id,
+        sport: 'football',
+        league: p.league,
+        leagueName: p.leagueName,
+        matchId: p.matchId,
+        homeTeamId: p.homeTeamId,
+        homeTeamName: p.homeTeamName,
+        awayTeamId: p.awayTeamId,
+        awayTeamName: p.awayTeamName,
+        homeScore: p.homeScore,
+        awayScore: p.awayScore,
+        state: p.state,
+        statusText: p.statusText,
+        liveMinute: p.liveMinute,
+        pickLabel: p.pickLabel,
+        marketGroup: p.strategyTag,
+        modelProb: p.modelProb,
+        fairOdds: p.fairOdds,
+        bookOdds: p.targetMinOdds,
+        ev: 0.03,
+        edge: 0.03,
+        verdict: 'VALUE BET',
+        summary: p.summary,
+      });
+    });
+
+    listEl.appendChild(card);
+  }
+}
 
 function renderBasketballSafeAltPicks(): void {
   const listEl = document.getElementById('bb-safe-list');
@@ -4623,6 +4829,7 @@ async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<vo
     const payload = (await res.json()) as {
       picks?: SportBetSuggestion[];
       safeAltPicks?: BasketballSafeAltPick[];
+      footballSafePicks?: FootballSafeFarmPick[];
       liveCount?: number;
       leaguesScanned?: number;
       error?: string;
@@ -4638,6 +4845,9 @@ async function loadSportPicks(sport: SportKey, forceRefresh = false): Promise<vo
     if (sport === 'basketball') {
       bbSafeAltPicks = payload.safeAltPicks ?? [];
       renderBasketballSafeAltPicks();
+    } else if (sport === 'football') {
+      fbSafeFarmPicks = payload.footballSafePicks ?? [];
+      renderFootballSafeFarmPicks();
     }
   } catch (err) {
     statusEl.textContent = 'Picks unavailable';
@@ -7341,11 +7551,66 @@ document.addEventListener('DOMContentLoaded', () => {
     applyPanelSectionView(
       {
         picks: ['fb-picks-card'],
+        'safe-farm': ['fb-safe-farm-card'],
         matches: ['fb-selector-card'],
         calculator: ['fb-calculator-grid'],
       },
       val,
     );
+  });
+
+  // Football 1-click League Filter chips
+  document.querySelectorAll<HTMLButtonElement>('[data-fb-league-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      fbLeagueFilter = btn.dataset.fbLeagueFilter || 'all';
+      document.querySelectorAll<HTMLButtonElement>('[data-fb-league-filter]').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      renderSportPicks('football');
+      renderFootballSafeFarmPicks();
+    });
+  });
+
+  // Safe Football Farm filter chips + Best 2-Leg Safe Double
+  const fbSafeFilters: Array<{ id: string; mode: 'all' | 'dc' | 'total' | 'pressure' }> = [
+    { id: 'fb-safe-all', mode: 'all' },
+    { id: 'fb-safe-dc', mode: 'dc' },
+    { id: 'fb-safe-total', mode: 'total' },
+    { id: 'fb-safe-pressure', mode: 'pressure' },
+  ];
+  for (const item of fbSafeFilters) {
+    document.getElementById(item.id)?.addEventListener('click', () => {
+      fbSafeFarmFilter = item.mode;
+      for (const other of fbSafeFilters) {
+        const el = document.getElementById(other.id);
+        const active = other.mode === item.mode;
+        el?.classList.toggle('active', active);
+        el?.setAttribute('aria-pressed', String(active));
+      }
+      renderFootballSafeFarmPicks();
+    });
+  }
+
+  document.getElementById('fb-safe-double')?.addEventListener('click', () => {
+    const banner = document.getElementById('fb-safe-double-banner');
+    const scoped = fbSafeFarmPicks.filter((p) => matchesFbLeagueFilter(p.league, p.leagueName));
+    const chosen: FootballSafeFarmPick[] = [];
+    const usedMatches = new Set<string>();
+    for (const p of scoped) {
+      if (usedMatches.has(p.matchId)) continue;
+      usedMatches.add(p.matchId);
+      chosen.push(p);
+      if (chosen.length >= 2) break;
+    }
+    if (!banner || chosen.length === 0) return;
+    const combProb = chosen.reduce((a, p) => a * p.modelProb, 1);
+    const combFair = combProb > 0.01 ? (1 / combProb).toFixed(2) : '—';
+    const combTarget = chosen.reduce((a, p) => a * p.targetMinOdds, 1).toFixed(2);
+    const legsTxt = chosen.map((p) => `${p.homeTeamName} vs ${p.awayTeamName}: ${p.pickLabel} (${fmtPct(p.modelProb)})`).join(' + ');
+    banner.innerHTML = `<strong>Best 2-Leg Safe Football Double:</strong> ${legsTxt} • Combined <strong>${fmtPct(combProb)}</strong> (Fair ${combFair}, Take ≥${combTarget})`;
+    banner.classList.remove('hidden');
   });
 
   document.getElementById('bb-section-select')?.addEventListener('change', (ev) => {

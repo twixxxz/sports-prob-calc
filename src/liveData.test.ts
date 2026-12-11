@@ -4,6 +4,7 @@ import {
   buildBasketballMatchSuggestions,
   buildBasketballSafeAltPicks,
   buildFootballMatchSuggestions,
+  buildFootballSafeFarmPicks,
   buildSuggestionsFromPlayer,
   buildTableTennisSet2FarmPicks,
   buildTableTennisSuggestions,
@@ -1117,6 +1118,59 @@ test('buildBasketballSafeAltPicks finds 68%-78% Safe Alt Spread and Alt Total sp
   assert.ok(tot, 'Expected a Safe Alt Total pick');
   assert.ok(tot.modelProb >= 0.68 && tot.modelProb <= 0.78, `Expected 68%-78% total hit rate, got ${tot.modelProb}`);
 });
+
+test('buildFootballSafeFarmPicks finds 70%-83% Safe Farm picks and Live 0-0 HT Pressure Over 0.5', () => {
+  const safe = buildFootballSafeFarmPicks({
+    sport: 'football',
+    league: 'eng.1',
+    leagueName: 'Premier League',
+    updatedAt: new Date().toISOString(),
+    leagueAvgScored: 1.4,
+    teams: [
+      { id: '1', name: 'Arsenal', shortName: 'Arsenal', record: '15-3-2', gamesPlayed: 20, avgScored: 2.2, avgAllowed: 0.8 },
+      { id: '2', name: 'Wolves', shortName: 'Wolves', record: '5-4-11', gamesPlayed: 20, avgScored: 1.0, avgAllowed: 1.8 },
+    ],
+    matches: [
+      {
+        id: 'fb-live-00',
+        shortName: 'Arsenal vs Wolves',
+        statusText: "45'",
+        state: 'in',
+        liveMinute: 45,
+        homeTeamId: '1',
+        homeTeamName: 'Arsenal',
+        homeScore: '0',
+        awayTeamId: '2',
+        awayTeamName: 'Wolves',
+        awayScore: '0',
+        odds: { homeDecimal: 1.55, drawDecimal: 3.6, awayDecimal: 6.5, overUnderLine: 1.5, homeSpread: null },
+      },
+      {
+        id: 'fb-pre-1',
+        shortName: 'Arsenal vs Wolves',
+        statusText: '10:00 PM PHT',
+        state: 'pre',
+        liveMinute: null,
+        homeTeamId: '1',
+        homeTeamName: 'Arsenal',
+        homeScore: '',
+        awayTeamId: '2',
+        awayTeamName: 'Wolves',
+        awayScore: '',
+        odds: { homeDecimal: 1.35, drawDecimal: 4.8, awayDecimal: 8.5, overUnderLine: 2.5, homeSpread: null },
+      },
+    ],
+  });
+
+  const pressure = safe.find((p) => p.matchId === 'fb-live-00');
+  const preSafe = safe.find((p) => p.matchId === 'fb-pre-1');
+  assert.ok(pressure, 'Expected a Live 0-0 HT Pressure pick');
+  assert.equal(pressure.category, 'pressure');
+  assert.equal(pressure.strategyTag, '0–0 LIVE PRESSURE');
+  assert.ok(preSafe, 'Expected a pre-game Safe Football Farm pick');
+  assert.ok(preSafe.modelProb >= 0.68 && preSafe.modelProb <= 0.84);
+});
+
 
 
 

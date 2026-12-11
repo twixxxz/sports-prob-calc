@@ -92,6 +92,7 @@
               <select id="fb-section-select" aria-label="Select Football UI section" style="min-width: 240px;">
                 <option value="all">All Sections (Collapsible)</option>
                 <option value="picks">Top Live &amp; Upcoming Bets</option>
+                <option value="safe-farm">Safe Football Farm (70%–80%) &amp; Live Pressure</option>
                 <option value="matches">Live Matches &amp; Team Selector</option>
                 <option value="calculator">Model Calculator &amp; Markets</option>
               </select>
@@ -99,6 +100,17 @@
             <div style="display:flex; gap:0.45rem;">
               <button type="button" class="btn ghost small" data-collapse-all="panel-football">▸ Collapse All</button>
               <button type="button" class="btn ghost small" data-expand-all="panel-football">▾ Expand All</button>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; margin-top:0.6rem; padding-top:0.55rem; border-top:1px solid rgba(255,255,255,0.07);">
+            <span class="subtitle" style="margin:0; font-size:0.78rem;">League Filter:</span>
+            <div class="mode-toggle" id="fb-league-filter-bar" role="group" aria-label="Filter Football by league">
+              <button type="button" class="chip active" data-fb-league-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="chip" data-fb-league-filter="1xbet-all" aria-pressed="false">1xBet Global</button>
+              <button type="button" class="chip" data-fb-league-filter="eng.1" aria-pressed="false">EPL</button>
+              <button type="button" class="chip" data-fb-league-filter="esp.1" aria-pressed="false">La Liga</button>
+              <button type="button" class="chip" data-fb-league-filter="ita.1" aria-pressed="false">Serie A</button>
+              <button type="button" class="chip" data-fb-league-filter="uefa" aria-pressed="false">UCL / UEL</button>
             </div>
           </div>
         </div>
@@ -123,6 +135,30 @@
           </div>
           <div id="fb-picks-list" class="picks-grid">
             <span class="match-empty">Scanning live &amp; today's top football matches...</span>
+          </div>
+        </div>
+
+        <!-- SAFE FOOTBALL FARM (70%-80%) & LIVE 0-0 / LATE-GOAL PRESSURE SCANNER -->
+        <div class="card picks-board-card" id="fb-safe-farm-card">
+          <div class="card-header">
+            <div>
+              <h2>Safe Football Farm (70%–80%) &amp; Live Pressure Scanner</h2>
+              <p class="subtitle" style="margin-top: 0.15rem;">Double Chance (1X/X2), DNB, Safe Totals (O1.5 / U3.5), Team Total O0.5 &amp; Live 0–0 HT / Late-Goal Pressure spots</p>
+            </div>
+            <div class="live-toolbar">
+              <div class="mode-toggle" role="group" aria-label="Safe Football Farm filter">
+                <button id="fb-safe-all" class="chip active" type="button" aria-pressed="true">All Safe</button>
+                <button id="fb-safe-dc" class="chip" type="button" aria-pressed="false">1X / X2 / DNB</button>
+                <button id="fb-safe-total" class="chip" type="button" aria-pressed="false">Safe Totals</button>
+                <button id="fb-safe-pressure" class="chip" type="button" aria-pressed="false">Live Pressure</button>
+              </div>
+              <button id="fb-safe-double" class="btn secondary small" type="button">+ Best 2-Leg Safe Double</button>
+              <span id="fb-safe-status" class="badge">Scanning Safe Football spots...</span>
+            </div>
+          </div>
+          <div id="fb-safe-double-banner" class="subtitle hidden" style="margin-bottom: 0.6rem; padding: 0.5rem 0.7rem; border-radius: 8px; background: rgba(34,197,94,0.12); border: 1px solid rgba(34,197,94,0.35); color: #bbf7d0;"></div>
+          <div id="fb-safe-list" class="picks-grid">
+            <span class="match-empty">Scanning 1xBet Global &amp; top leagues for Safe Football Farm &amp; Live Pressure spots...</span>
           </div>
         </div>
 
