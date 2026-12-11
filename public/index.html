@@ -1427,6 +1427,7 @@
               <button id="tt-farm-autoscan" class="chip" type="button" aria-pressed="false" title="Auto-refresh Table Tennis Farm every 15 seconds">Auto-Scan 15s: OFF</button>
               <button id="tt-farm-ping" class="chip active" type="button" aria-pressed="true" title="Play a subtle ping when a new Early Dip Snipe, Set 1→2, or +EV NOW spot appears">Ping: ON</button>
               <button id="tt-farm-best-double" class="btn secondary small" type="button">+ Best 2-Leg Safe Double</button>
+              <button id="tt-farm-best-quad" class="btn primary small" type="button">+ Best 3–4 Safe Acca</button>
               <span id="tt-farm-status" class="badge">Scanning Farm spots...</span>
               <button id="tt-farm-refresh" class="btn ghost small" type="button">Refresh Farm</button>
               <button id="tt-farm-toggle" class="btn ghost small" type="button" aria-expanded="false">▸ Show</button>
@@ -1494,6 +1495,18 @@
               </div>
               <div id="tt-journal-breakdown" class="tt-journal-breakdown"></div>
               <div id="tt-journal-list" class="tt-journal-list hidden"></div>
+            </div>
+
+            <!-- TOP 3–4 SAFEST PROFITABLE PICKS SPOTLIGHT -->
+            <div class="tt-ladder-box" id="tt-farm-top-safe-box" style="margin-bottom:0.85rem; border-color:rgba(52,211,153,0.35);">
+              <div class="tt-ladder-top">
+                <div>
+                  <strong>Top 3–4 Safest Profitable Picks (Non-Volatile Only)</strong>
+                  <span id="tt-farm-top-safe-meta" class="badge" style="margin-left:0.45rem;">Scanning top safe picks...</span>
+                </div>
+                <button type="button" id="tt-farm-top-safe-load" class="btn primary small">+ Load All to Slip</button>
+              </div>
+              <div id="tt-farm-top-safe-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:0.55rem; margin-top:0.55rem;"></div>
             </div>
 
             <div id="tt-farm-list" class="picks-grid">

@@ -3294,33 +3294,49 @@ function renderTtFarmJournal(): void {
   }
 }
 
-function loadBestSafeFarmDouble(): void {
-  const pool = (ttLiveData?.set2FarmPicks ?? []).filter(
-    (p) =>
-      p.tier === 'safe' &&
-      p.circuitTier !== 'VOLATILE' &&
-      p.modelProb >= 0.7 &&
-      matchesTtLeagueFilter(p.league) &&
-      (!ttFarmStrictFilter || (!p.isCoinFlip && !p.isTiltRisk)),
-  );
+function getTopSafeNonVolatileFarmPicks(maxLegs: number): TableTennisSet2FarmPick[] {
+  const rankCircuit = (c?: TableTennisSet2FarmPick['circuitTier']): number =>
+    c === 'HIGH' ? 0 : c === 'MED' ? 1 : 2;
+  const pool = (ttLiveData?.set2FarmPicks ?? [])
+    .filter(
+      (p) =>
+        p.tier === 'safe' &&
+        p.circuitTier !== 'VOLATILE' &&
+        p.modelProb >= 0.7 &&
+        matchesTtLeagueFilter(p.league) &&
+        (!ttFarmStrictFilter || (!p.isCoinFlip && !p.isTiltRisk)),
+    )
+    .sort((a, b) => {
+      const cr = rankCircuit(a.circuitTier) - rankCircuit(b.circuitTier);
+      if (cr !== 0) return cr;
+      const aEv = a.isPlusEvNow ? 0 : 1;
+      const bEv = b.isPlusEvNow ? 0 : 1;
+      if (aEv !== bEv) return aEv - bEv;
+      return b.modelProb - a.modelProb;
+    });
   const chosen: TableTennisSet2FarmPick[] = [];
   const usedMatches = new Set<string>();
   for (const p of pool) {
     if (usedMatches.has(p.matchId)) continue;
     usedMatches.add(p.matchId);
     chosen.push(p);
-    if (chosen.length >= 2) break;
+    if (chosen.length >= maxLegs) break;
   }
+  return chosen;
+}
+
+function loadBestSafeFarmPicks(maxLegs: number): void {
+  const chosen = getTopSafeNonVolatileFarmPicks(maxLegs);
   if (chosen.length === 0) return;
 
   ttBuilderLegs = chosen.map((p) => ({
-    id: `${Date.now()}-farm2-${p.matchId}`,
+    id: `${Date.now()}-farm${maxLegs}-${p.matchId}`,
     label: `${p.player1} vs ${p.player2} • ${p.pickLabel}`,
     modelProb: p.modelProb,
-    singleOdds: p.targetMinOdds,
+    singleOdds: p.liveBookOdds && p.liveBookOdds >= p.targetMinOdds ? p.liveBookOdds : p.targetMinOdds,
   }));
   saveTtBuilderLegs();
-  const combOdds = chosen.reduce((acc, p) => acc * p.targetMinOdds, 1);
+  const combOdds = ttBuilderLegs.reduce((acc, leg) => acc * (leg.singleOdds || 1), 1);
   getInput('tt-builder-offered-odds').value = combOdds.toFixed(2);
   updateTableTennisBuilder();
   const calcGrid = document.getElementById('tt-calculator-grid');
@@ -3329,6 +3345,87 @@ function loadBestSafeFarmDouble(): void {
     applyTableTennisSectionView('all');
   }
   getEl('tt-builder-legs-list').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function loadBestSafeFarmDouble(): void {
+  loadBestSafeFarmPicks(2);
+}
+
+function renderTopSafeFarmSpotlight(): void {
+  const boxEl = document.getElementById('tt-farm-top-safe-box');
+  const metaEl = document.getElementById('tt-farm-top-safe-meta');
+  const listEl = document.getElementById('tt-farm-top-safe-list');
+  const loadBtn = document.getElementById('tt-farm-top-safe-load') as HTMLButtonElement | null;
+  if (!boxEl || !metaEl || !listEl) return;
+
+  const topPicks = getTopSafeNonVolatileFarmPicks(4);
+  listEl.innerHTML = '';
+  if (topPicks.length === 0) {
+    metaEl.textContent = '0 non-volatile safe picks right now';
+    if (loadBtn) loadBtn.disabled = true;
+    listEl.innerHTML =
+      '<span class="match-empty">No HIGH/MED stability 70%+ safe picks right now — click Refresh Farm or switch circuit filter.</span>';
+    return;
+  }
+
+  const combProb = topPicks.reduce((acc, p) => acc * p.modelProb, 1);
+  const combFair = 1 / combProb;
+  const combTarget = topPicks.reduce(
+    (acc, p) => acc * (p.liveBookOdds && p.liveBookOdds >= p.targetMinOdds ? p.liveBookOdds : p.targetMinOdds),
+    1,
+  );
+  metaEl.textContent = `${topPicks.length} legs • Comb Hit ${fmtPct(combProb)} • Fair ${combFair.toFixed(2)} • Take ≥${combTarget.toFixed(2)}`;
+  if (loadBtn) {
+    loadBtn.disabled = false;
+    loadBtn.textContent = `+ Load ${topPicks.length} Safe Picks to Slip`;
+  }
+
+  topPicks.forEach((p, idx) => {
+    const item = document.createElement('div');
+    item.style.cssText =
+      'padding:0.55rem 0.65rem; border-radius:8px; background:rgba(16,185,129,0.08); border:1px solid rgba(52,211,153,0.28); display:flex; flex-direction:column; gap:0.25rem;';
+    const targetSetNum = p.targetSet ?? 2;
+    item.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem; font-size:0.74rem;">
+        <span style="color:#6ee7b7; font-weight:700;">#${idx + 1} SAFE • ${p.circuitTier || 'HIGH'}</span>
+        <span style="opacity:0.85;">${p.league}</span>
+      </div>
+      <div style="font-size:0.82rem; font-weight:600;">${p.player1} vs ${p.player2}</div>
+      <div style="font-size:0.84rem; color:#f8fafc; font-weight:700;">${p.pickLabel}</div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; font-size:0.75rem;">
+        <span class="pos">Hit ${fmtPct(p.modelProb)}</span>
+        <span>Fair ${p.fairOdds.toFixed(2)}</span>
+        <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
+        ${p.isPlusEvNow && p.liveBookOdds ? `<span class="pos">1xBet ${p.liveBookOdds.toFixed(2)} (+EV)</span>` : ''}
+      </div>
+      <div style="display:flex; gap:0.35rem; margin-top:0.2rem;">
+        <button type="button" class="btn ghost small top-safe-add-btn">+ Slip</button>
+        <button type="button" class="btn secondary small top-safe-load-btn">Load Set ${targetSetNum}</button>
+      </div>
+    `;
+    item.querySelector<HTMLButtonElement>('.top-safe-add-btn')?.addEventListener('click', (ev) => {
+      const b = ev.currentTarget as HTMLButtonElement;
+      addTableTennisBuilderLeg(`${p.player1} vs ${p.player2} • ${p.pickLabel}`, p.modelProb);
+      b.textContent = 'Added ✓';
+      setTimeout(() => {
+        b.textContent = '+ Slip';
+      }, 1100);
+    });
+    item.querySelector<HTMLButtonElement>('.top-safe-load-btn')?.addEventListener('click', () => {
+      const match = ttLiveData?.matches.find((m) => m.id === p.matchId);
+      if (match) {
+        applyTableTennisMatch(match);
+        ttMarketScope = targetSetNum;
+        getSelect('tt-strength-mode').value = 'direct';
+        getEl('tt-elo-fields').classList.add('hidden');
+        getEl('tt-direct-fields').classList.remove('hidden');
+        getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
+        updateTableTennis();
+        document.getElementById('tt-handicap-board')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    listEl.appendChild(item);
+  });
 }
 
 function renderTtFarmLadder(): void {
@@ -3591,6 +3688,8 @@ function renderTableTennisSet2Farm(): void {
         c === 'HIGH' ? 0 : c === 'MED' ? 1 : 2;
       return rank(a.circuitTier) - rank(b.circuitTier);
     });
+
+  renderTopSafeFarmSpotlight();
 
   listEl.innerHTML = '';
   if (filtered.length === 0) {
@@ -7675,6 +7774,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('tt-farm-best-double')?.addEventListener('click', () => {
     loadBestSafeFarmDouble();
+  });
+
+  document.getElementById('tt-farm-best-quad')?.addEventListener('click', () => {
+    loadBestSafeFarmPicks(4);
+  });
+
+  document.getElementById('tt-farm-top-safe-load')?.addEventListener('click', () => {
+    loadBestSafeFarmPicks(4);
   });
 
   loadTtFarmJournal();
