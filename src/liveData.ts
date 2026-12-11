@@ -4182,10 +4182,17 @@ export interface TableTennisSet2FarmPick {
     | '1-1 TIGHT OVER'
     | '0-2 BOUNCE-BACK'
     | 'EARLY DIP SNIPE'
+    | 'S1 ACTION → U19.5'
     | null;
   circuitTier?: 'HIGH' | 'MED' | 'VOLATILE';
   isCoinFlip?: boolean;
   isTiltRisk?: boolean;
+  under195Action?: {
+    prob: number;
+    fairOdds: number;
+    verdict: 'WORTH IT' | 'LEAN' | 'SKIP';
+    reason: string;
+  };
   pickLabel: string;
   marketGroup:
     | 'Set 2 Safety HC'
@@ -5090,6 +5097,111 @@ export function buildTableTennisSet2FarmPicks(
 
     const favSet2Win = favIsP1 ? set2.p1SetWin : set2.p2SetWin;
 
+    // Evaluate Set 1 Winner live action for Set 2 Under 19.5 Pts (only when Set 1 is finished)
+    let under195Action: TableTennisSet2FarmPick['under195Action'] = undefined;
+    if (window === 'set2-live' && set1Obj) {
+      const s1WinnerIsP1 = set1Obj.p1 > set1Obj.p2;
+      const s1WinnerName = s1WinnerIsP1 ? m.player1 : m.player2;
+      const s1Margin = Math.abs(set1Obj.p1 - set1Obj.p2);
+      const s1Total = set1Obj.p1 + set1Obj.p2;
+      const s1WinnerIsMarketFav = s1WinnerIsP1 === preFavIsP1 && Math.abs(oddsPrior - 0.5) >= 0.015;
+      const s1WinCur = s1WinnerIsP1 ? m.currentSetP1 : m.currentSetP2;
+      const s1LoseCur = s1WinnerIsP1 ? m.currentSetP2 : m.currentSetP1;
+      const u195Row = set2.totalPointsLadder.find((r) => Math.abs(r.line - 19.5) < 0.01);
+      const u195Prob = u195Row ? u195Row.underProb : 0;
+      const u195Fair = u195Prob > 0.01 ? Number((1 / u195Prob).toFixed(2)) : 9.99;
+
+      if (s1Total >= 20) {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'SKIP',
+          reason: `S1 went ${set1Score} (${s1Total} pts) — tight matchup, high deuce risk`,
+        };
+      } else if (!s1WinnerIsMarketFav) {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'SKIP',
+          reason: `S1 winner ${s1WinnerName} is not the market favorite — bounce-back/long Set 2 risk`,
+        };
+      } else if (s1LoseCur - s1WinCur >= 2) {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'SKIP',
+          reason: `${s1WinnerName} trailing ${m.currentSetP1}–${m.currentSetP2} in Set 2 — extended set risk`,
+        };
+      } else if (s1Margin >= 4 && u195Prob >= 0.62 && circuitTier !== 'VOLATILE') {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'WORTH IT',
+          reason: `${s1WinnerName} controlled S1 ${set1Score} (+${s1Margin}) & agrees with market • S2 U19.5 ${(u195Prob * 100).toFixed(0)}%`,
+        };
+      } else if (s1Margin >= 3 && u195Prob >= 0.58) {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'LEAN',
+          reason: `${s1WinnerName} won S1 ${set1Score} (+${s1Margin}) cleanly • S2 U19.5 ${(u195Prob * 100).toFixed(0)}%`,
+        };
+      } else {
+        under195Action = {
+          prob: u195Prob,
+          fairOdds: u195Fair,
+          verdict: 'SKIP',
+          reason: `S2 U19.5 model ${(u195Prob * 100).toFixed(0)}% below 58% value threshold`,
+        };
+      }
+
+      if (under195Action.verdict === 'WORTH IT' || under195Action.verdict === 'LEAN') {
+        const liveUnderOdds =
+          m.odds.totalLine !== null && Math.abs(m.odds.totalLine - 19.5) <= 0.5 ? m.odds.underOdds : null;
+        const om = makeOddsMeta(u195Prob, 1.03, liveUnderOdds);
+        out.push({
+          id: `tt-farm-u195-${m.id}`,
+          matchId: m.id,
+          league: m.league,
+          player1: m.player1,
+          player2: m.player2,
+          favoriteName: s1WinnerName,
+          state: 'live',
+          window: 'set2-live',
+          targetSet: 2,
+          statusText: m.statusText,
+          setsP1: m.setsP1,
+          setsP2: m.setsP2,
+          currentSetP1: m.currentSetP1,
+          currentSetP2: m.currentSetP2,
+          set1Score,
+          tier: under195Action.verdict === 'WORTH IT' && u195Prob >= 0.7 ? 'safe' : 'value',
+          strategyTag: under195Action.verdict === 'WORTH IT' ? 'S1 ACTION → U19.5 WORTH IT' : 'S1 ACTION → U19.5 LEAN',
+          momentumTag: 'S1 ACTION → U19.5',
+          circuitTier,
+          isCoinFlip: false,
+          isTiltRisk: false,
+          under195Action,
+          pickLabel: 'Set 2: Under 19.5 Pts',
+          marketGroup: 'Set 2 Total',
+          modelProb: u195Prob,
+          fairOdds: om.fairOdds,
+          targetMinOdds: om.targetMinOdds,
+          liveBookOdds: om.liveBookOdds,
+          liveEv: om.liveEv,
+          isPlusEvNow: om.isPlusEvNow,
+          liveVerified: under195Action.verdict === 'WORTH IT',
+          livePtsWon: favPtsWon,
+          livePtsTotal: totalPtsPlayed,
+          expectedSet2Total: Number(set2.expectedTotalPoints.toFixed(1)),
+          expectedSet2Margin: Number(set2.expectedMargin.toFixed(1)),
+          p1PointProb: Number(p1PointProb.toFixed(4)),
+          summary: `${under195Action.reason} • Take ≥${om.targetMinOdds.toFixed(2)} for +EV`,
+          directUrl: m.directUrl,
+        });
+      }
+    }
+
     // 1) SAFE FARM candidate (strictly non-volatile, live-action verified, high-cushion +3.5/+2.5 targeting 76%-90% calibrated hit rate)
     const safeCandidates: Array<{
       pickLabel: string;
@@ -5158,6 +5270,7 @@ export function buildTableTennisSet2FarmPicks(
         circuitTier,
         isCoinFlip,
         isTiltRisk,
+        under195Action,
         pickLabel: bestSafe.pickLabel,
         marketGroup: bestSafe.marketGroup,
         modelProb: bestSafe.prob,

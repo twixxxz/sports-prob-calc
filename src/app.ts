@@ -72,7 +72,7 @@ let selectedTtHandicapSide: 'p1' | 'p2' | null = null;
 let selectedTtTotalSide: 'over' | 'under' | null = null;
 let ttMarketScope: 'match' | number = 'match';
 let ttPicksFilter: 'all' | 'live' | 'upcoming' | 'ev' = 'all';
-let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' | 'late-sets' | 'dip-snipe' | 'ev-now' = 'all';
+let ttFarmFilter: 'all' | 'safe' | 'value' | 'set1-live' | 'u195' | 'late-sets' | 'dip-snipe' | 'ev-now' = 'all';
 let ttFarmStrictFilter = true;
 let ttFarmAutoScanTimer: number | null = null;
 let ttFarmPingEnabled = true;
@@ -3694,6 +3694,7 @@ function renderTableTennisSet2Farm(): void {
       if (ttFarmFilter === 'safe') return p.tier === 'safe' && p.circuitTier !== 'VOLATILE';
       if (ttFarmFilter === 'value') return p.tier === 'value';
       if (ttFarmFilter === 'set1-live') return p.window === 'set1-live' && p.circuitTier !== 'VOLATILE';
+      if (ttFarmFilter === 'u195') return p.pickLabel.includes('Under 19.5');
       if (ttFarmFilter === 'late-sets') return p.window === 'set3-live' || p.window === 'set4-live';
       if (ttFarmFilter === 'dip-snipe') return p.momentumTag === 'EARLY DIP SNIPE';
       if (ttFarmFilter === 'ev-now') return Boolean(p.isPlusEvNow);
@@ -3725,7 +3726,9 @@ function renderTableTennisSet2Farm(): void {
     const emptyMsg =
       ttFarmFilter === 'set1-live'
         ? 'No matches currently in Set 1 — switch to "All Farm" or "Safe (70%+)" to see other live & upcoming spots.'
-        : ttFarmFilter === 'late-sets'
+        : ttFarmFilter === 'u195'
+          ? 'No Set 2 Under 19.5 spots pass Set 1 live-action checks right now (needs clean S1 win ≤18 pts by market favorite).'
+          : ttFarmFilter === 'late-sets'
           ? 'No Set 3 / Set 4 live spots right now (2–0 Sweep, 1–1 Tight Over, or 0–2 Bounce-Back).'
           : ttFarmFilter === 'dip-snipe'
             ? 'No Early Dip Snipe (favorite down 2–4 pts early) spots right now — enable Auto-Scan 15s to catch them live.'
@@ -3789,6 +3792,9 @@ function renderTableTennisSet2Farm(): void {
       p.livePtsTotal && p.livePtsTotal > 0 && p.livePtsWon !== undefined
         ? `<span>Table ${p.livePtsWon}/${p.livePtsTotal} pts (${Math.round((p.livePtsWon / p.livePtsTotal) * 100)}%)</span>`
         : '';
+    const u195Badge = p.under195Action
+      ? `<span class="${p.under195Action.verdict === 'WORTH IT' ? 'pos' : ''}" title="${p.under195Action.reason}">S2 U19.5: ${p.under195Action.verdict} (${Math.round(p.under195Action.prob * 100)}%)</span>`
+      : '';
 
     card.innerHTML = `
       <div class="pick-card-top">
@@ -3808,6 +3814,7 @@ function renderTableTennisSet2Farm(): void {
         <span>Fair ${p.fairOdds.toFixed(2)}</span>
         <span class="pos">Take ≥${p.targetMinOdds.toFixed(2)}</span>
         ${tablePtsMetric}
+        ${u195Badge}
         ${liveOddsMetric}
         <span>S${targetSetNum} Proj ${p.expectedSet2Total.toFixed(1)} pts</span>
       </div>
@@ -3859,7 +3866,7 @@ function renderTableTennisSet2Farm(): void {
         getEl('tt-elo-fields').classList.add('hidden');
         getEl('tt-direct-fields').classList.remove('hidden');
         getInput('tt-p1-point-pct').value = (p.p1PointProb * 100).toFixed(1);
-        getInput('tt-total-line').value = '18.5';
+        getInput('tt-total-line').value = p.pickLabel.includes('19.5') ? '19.5' : '18.5';
         updateTableTennis();
         const calcGrid = document.getElementById('tt-calculator-grid');
         if (calcGrid?.classList.contains('hidden')) {
@@ -7646,12 +7653,13 @@ document.addEventListener('DOMContentLoaded', () => {
   getEl('tt-farm-refresh').addEventListener('click', () => void loadTableTennisFeed(true));
   const ttFarmFilters: Array<{
     id: string;
-    mode: 'all' | 'safe' | 'value' | 'set1-live' | 'late-sets' | 'dip-snipe' | 'ev-now';
+    mode: 'all' | 'safe' | 'value' | 'set1-live' | 'u195' | 'late-sets' | 'dip-snipe' | 'ev-now';
   }> = [
     { id: 'tt-farm-all', mode: 'all' },
     { id: 'tt-farm-safe', mode: 'safe' },
     { id: 'tt-farm-value', mode: 'value' },
     { id: 'tt-farm-set1', mode: 'set1-live' },
+    { id: 'tt-farm-u195', mode: 'u195' },
     { id: 'tt-farm-late', mode: 'late-sets' },
     { id: 'tt-farm-dip', mode: 'dip-snipe' },
     { id: 'tt-farm-evnow', mode: 'ev-now' },

@@ -1354,6 +1354,54 @@ test('buildTableTennisSet2FarmPicks extended mode detects Set 3/4 (2-0 Sweep, 1-
     trapCheck.every((p) => !(p.matchId === 'tt-trap-10' && p.tier === 'safe' && p.favoriteName === 'Lucky, A.')),
     '1-0 leader with weak 1.55 live odds must be rejected as a Safe Farm favorite (market says underdog)',
   );
+
+  // Verify Set 1 Action -> Set 2 Under 19.5 analyzer: dominant 11-5 market favorite is WORTH IT, tight 11-9 is SKIP
+  const u195Test = buildTableTennisSet2FarmPicks(
+    [
+      {
+        id: 'tt-u195-good',
+        league: 'Czech Liga Pro',
+        state: 'live',
+        statusText: 'Set 2 • 0–0',
+        startTimePht: null,
+        player1: 'Dom, A.',
+        player2: 'Weak, B.',
+        bestOf: 5,
+        setsP1: 1,
+        setsP2: 0,
+        currentSetP1: 0,
+        currentSetP2: 0,
+        setScores: [{ set: 1, p1: 11, p2: 5 }],
+        odds: { p1Win: 1.09, p2Win: 6.2, handicapLine: -3.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 19.5, overOdds: 2.35, underOdds: 1.55 },
+        source: '1xbet',
+      },
+      {
+        id: 'tt-u195-tight',
+        league: 'Czech Liga Pro',
+        state: 'live',
+        statusText: 'Set 2 • 0–0',
+        startTimePht: null,
+        player1: 'Close, A.',
+        player2: 'Close, B.',
+        bestOf: 5,
+        setsP1: 1,
+        setsP2: 0,
+        currentSetP1: 0,
+        currentSetP2: 0,
+        setScores: [{ set: 1, p1: 11, p2: 9 }],
+        odds: { p1Win: 1.25, p2Win: 3.6, handicapLine: -2.5, p1HandicapOdds: 1.88, p2HandicapOdds: 1.88, totalLine: 19.5, overOdds: 1.9, underOdds: 1.85 },
+        source: '1xbet',
+      },
+    ],
+    { includeLaterSets: true },
+  );
+  const goodU195 = u195Test.find((p) => p.matchId === 'tt-u195-good' && p.pickLabel === 'Set 2: Under 19.5 Pts');
+  assert.ok(goodU195, 'Expected Set 2 Under 19.5 pick for dominant 11-5 Set 1 market favorite');
+  assert.equal(goodU195.under195Action?.verdict, 'WORTH IT');
+  assert.ok(
+    u195Test.every((p) => !(p.matchId === 'tt-u195-tight' && p.pickLabel === 'Set 2: Under 19.5 Pts')),
+    'Tight 11-9 Set 1 must NOT emit a Set 2 Under 19.5 pick',
+  );
 });
 
 
